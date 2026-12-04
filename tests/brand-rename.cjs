@@ -23,6 +23,6 @@ test("public branding and assistant instructions consistently identify KapaniGPT
     assert.doesNotMatch(content, /FedyaGPT|Fedya AI|fedya_reason/i, file + " still contains the old assistant identity");
   }
   assert.match(read("app/page.tsx"), /Kapani<span className="brand-gpt">GPT<\/span>/);
-  assert.match(read("lib/knowledge.ts"), /Ты — KapaniGPT/);
+  assert.match(read("lib/knowledge.ts"), /Ты KapaniGPT/);
   assert.match(read("app/api/chat/route.ts"), /Ты — KapaniGPT/);
 });
