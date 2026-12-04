@@ -435,8 +435,8 @@ html, body, .app-shell, .main-area { background: #050506; }
 .plans-grid { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 10px; padding: 0 21px 22px; }
 .plan-card { display: flex; flex-direction: column; background: #161b17; border: 1px solid #2b352e; border-radius: 16px; padding: 16px 13px 13px; min-height: 275px; }
 .plan-card:hover { transform: translateY(-3px); border-color: #50795c; box-shadow: 0 13px 30px #0005; }
-.plan-card.plan-ultra { border-color: #476c51; background: linear-gradient(155deg,#15291b,#151c17 50%); }
-.plan-card.plan-prime { border-color: #65a076; background: linear-gradient(155deg,#1b3c24,#151c17 52%); }
+.plan-card.plan-pro { border-color: #476c51; background: linear-gradient(155deg,#15291b,#151c17 50%); }
+.plan-card.plan-max { border-color: #65a076; background: linear-gradient(155deg,#1b3c24,#151c17 52%); }
 .plan-card.current { outline: 1px solid #8aca9c; }
 .plan-card-top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 11px; }
 .plan-icon { width: 29px; height: 29px; display: grid; place-items: center; border-radius: 9px; background: #274931; color: #b6ffcb; }
@@ -450,7 +450,7 @@ html, body, .app-shell, .main-area { background: #050506; }
 .plan-choose { margin-top: auto; padding: 11px 6px; background: #304d38; border: 1px solid #548261; color: #e6ffed; border-radius: 9px; font-weight: 650; font-size: 11px; }
 .plan-choose:hover:not(:disabled) { background: #4d8c5f; }
 .plan-choose:disabled { background: #232a25; border-color: #353e38; color: #859289; }
-.plan-prime .plan-choose { background: linear-gradient(110deg,#419258,#5bbd77); }
+.plan-max .plan-choose { background: linear-gradient(110deg,#419258,#5bbd77); }
 .checkout-panel { border-top: 1px solid #303a33; margin: 0 25px 17px; padding: 20px; background: #151e18; border-radius: 14px; animation: fadeUp .25s both; }
 .checkout-heading { display: flex; justify-content: space-between; align-items: center; }
 .checkout-heading h3 { margin: 0; font-size: 15px; }
@@ -631,15 +631,15 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 .shop-eyebrow, .shop-head h2 span { color: #8be8ab; }
 .limit-panel { background: #102017; border-color: #31513c; }
 .plan-card { background: #111e16; border-color: #2e4c37; }
-.plan-card.plan-ultra { background: linear-gradient(155deg,#1d402a,#101d15); border-color: #428354; }
-.plan-card.plan-prime { background: linear-gradient(155deg,#235437,#0f1c14); border-color: #64a575; }
+.plan-card.plan-pro { background: linear-gradient(155deg,#1d402a,#101d15); border-color: #428354; }
+.plan-card.plan-max { background: linear-gradient(155deg,#235437,#0f1c14); border-color: #64a575; }
 .plan-card:hover,.plan-card.current { border-color: #80cf96; }
 .plan-card.current { outline-color: #6cb981; }
 .plan-icon { background: #1d4a2c; color: #a1eab7; }
 .current-tag { background: #1d5533; color: #a6f5be; }
 .plan-perks svg { color: #70ce90; }
 .plan-choose { color: #e4ffe8; background: #1b5832; border-color: #3d8a56; }
-.plan-prime .plan-choose, .pay-button { background: linear-gradient(110deg,#1e6740,#3b9960); border-color: #62b47d; }
+.plan-max .plan-choose, .pay-button { background: linear-gradient(110deg,#1e6740,#3b9960); border-color: #62b47d; }
 .pay-button:hover:not(:disabled) { box-shadow: 0 5px 22px #2c9f5950; }
 .checkout-panel { background: #122319; border-color: #34573e; }
 .login-box input { background: #0a140d; border-color: #31553e; }
@@ -886,3 +886,18 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
   .plans-grid { grid-template-columns: 1fr; }
   .reasoning-mode { max-width: 84px; }
 }
+
+/* KapaniGPT Code mode and explicit web search control. */
+.web-search-toggle.active { background: #23442e; color: #b7f0c6; box-shadow: inset 0 0 0 1px #4e8d60; }
+.mode-switch button { padding-inline: 10px; }
+.plan-card.plan-pro { border-color: #476c51; background: linear-gradient(155deg,#15291b,#151c17 50%); }
+.plan-card.plan-max { border-color: #65a076; background: linear-gradient(155deg,#1b3c24,#151c17 52%); }
+.plan-max .plan-choose { background: linear-gradient(110deg,#419258,#5bbd77); }
+.checkout-confirm { align-items: stretch; }
+.checkout-confirm .pay-button { min-width: 210px; }
+@media (max-width: 600px) {
+  .checkout-confirm { flex-direction: column; align-items: stretch; }
+  .checkout-confirm .pay-button { width: 100%; }
+  .mode-switch button { padding-inline: 7px; }
+}
+.theme-light .web-search-toggle.active { background: #d7eddd; color: #176036; box-shadow: inset 0 0 0 1px #8abf98; }
