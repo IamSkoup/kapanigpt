@@ -12,6 +12,10 @@ concurrency:
 jobs:
   verify:
     runs-on: ubuntu-latest
+    env:
+      # Workerd validates local Hyperdrive bindings even in unauthenticated smoke tests.
+      # No database is contacted by these tests.
+      CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE: postgresql://postgres:postgres@127.0.0.1:5432/kapanigpt
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
