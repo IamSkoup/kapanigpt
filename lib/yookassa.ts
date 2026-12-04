@@ -1,7 +1,7 @@
 import { getDb } from "@/db";
 import { subscriptions, yooCheckouts } from "@/db/schema";
 import { eq, sql } from "drizzle-orm";
-import { PLANS, type Plan } from "@/lib/kapani";
+const LEGACY_YOOKASSA_PRICES: Record<string, string> = { plus: "19.00", pro: "49.00", ultra: "79.00", max: "99.00" };
 
 type YooPayment = { id: string; status: string; paid: boolean; test?: boolean; amount: { value: string; currency: string };
   metadata?: { order_id?: string; user_id?: string; plan?: string }; confirmation?: { confirmation_url?: string } };
@@ -40,7 +40,7 @@ export async function settleCheckout(userId: string) {
   const payment = await yooRequest("/" + encodeURIComponent(order.paymentId));
   if (payment.id !== order.paymentId || payment.metadata?.order_id !== order.orderId ||
       payment.metadata?.user_id !== userId || payment.metadata?.plan !== order.plan ||
-      payment.amount?.currency !== "RUB" || payment.amount.value !== PLANS[order.plan as Plan]?.price.toFixed(2) || payment.test)
+      payment.amount?.currency !== "RUB" || payment.amount.value !== LEGACY_YOOKASSA_PRICES[order.plan] || payment.test)
     throw new Error("Не удалось сверить платёж. Подписка не активирована.");
   if (payment.status === "canceled") {
     await db.update(yooCheckouts).set({ status: "canceled" }).where(eq(yooCheckouts.userId, userId));
