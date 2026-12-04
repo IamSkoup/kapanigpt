@@ -16,7 +16,9 @@ const isCodexSeatbeltSandbox = process.env.CODEX_SANDBOX === "seatbelt";
 const managedLinux = readExecutionProfile() === "managed-linux";
 
 const localBindingConfig = {
+  name: "kapanigpt",
   main: "./worker/index.ts",
+  compatibility_date: "2026-12-05",
   compatibility_flags: ["nodejs_compat"],
   d1_databases: d1
     ? [
