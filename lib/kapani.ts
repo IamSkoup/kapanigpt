@@ -48,7 +48,7 @@ export async function kapaniRpc<T>(token: string, procedure: string, params: obj
   return json as T;
 }
 
-export async function verifiedKapaniBank(token: string): Promise<{ payerUid: string; nickname: string; balance: number }> {
+export async function verifiedKapaniBank(token: string): Promise<{ payerUid: string; nickname: string; balance: number; plan: Plan; expiresAt: string | null }> {
   if (!token) throw new Error("Сначала авторизуйся в банке Капаней.");
   const response = await fetch(`${SUPABASE_URL}/auth/v1/user`, {
     headers: { apikey: SUPABASE_PUBLIC_KEY, Authorization: `Bearer ${token}` }, cache: "no-store",
@@ -56,8 +56,10 @@ export async function verifiedKapaniBank(token: string): Promise<{ payerUid: str
   if (!response.ok) throw new Error("Сессия банка Капаней закончилась. Войди заново.");
   const person = await response.json() as { id?: string };
   if (!person.id) throw new Error("Банк не подтвердил владельца счёта.");
-  const status = await kapaniRpc<{ nickname?: string; balance?: number }>(token, "kp_ai_status");
-  if (!status.nickname || !Number.isSafeInteger(status.balance) || status.balance! < 0)
-    throw new Error("Не удалось получить подтверждённый баланс в Капанях.");
-  return { payerUid: person.id, nickname: status.nickname, balance: status.balance! };
+  const status = await kapaniRpc<{ nickname?: string; balance?: number; plan?: string; expiresAt?: string | null }>(token, "kp_ai_status");
+  if (!status.nickname || !Number.isSafeInteger(status.balance) || status.balance! < 0 ||
+      !["free", "plus", "pro", "max"].includes(status.plan || ""))
+    throw new Error("Не удалось получить подтверждённый баланс и тариф в Капанях.");
+  return { payerUid: person.id, nickname: status.nickname, balance: status.balance!,
+    plan: status.plan as Plan, expiresAt: status.expiresAt || null };
 }
