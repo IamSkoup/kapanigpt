@@ -27,3 +27,15 @@ test("long Markdown labels share a wrapping content column on mobile", () => {
   assert.match(css, /grid-template-columns: max-content minmax\(0, 1fr\)/);
   assert.match(css, /\.prose-bullet-content \{ min-width: 0;/);
 });
+
+test("Code mode supports downloadable files, selectable models and double usage", () => {
+  const usage = load("lib/usage.ts");
+  assert.match(route, /payload\.mode === "code"/);
+  assert.match(route, /mode === "code" \? 6000/);
+  assert.match(usage, /mode === "code" \? Math\.ceil\(workCost \* 2\)/);
+  assert.match(ui, /changeMode\("code"\)/);
+  assert.match(ui, /modeLocked/);
+  assert.match(ui, /chatMode !== "chat" \? model : DEFAULT_MODEL/);
+  assert.match(ui, /m\.role === "assistant" && !!m\.elapsedMs/);
+  assert.doesNotMatch(ui, /providerModel.*response-meta/);
+});

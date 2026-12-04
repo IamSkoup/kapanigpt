@@ -19,17 +19,21 @@ const REASONING_LEVELS = new Set(["off", "light", "medium", "high", "very-high",
 type UserImage = { name?: string; data: string };
 type ChatMessage = { role: "user" | "assistant" | "system"; content: string; images?: UserImage[] };
 
-function profileInstruction(profile: string, reasoning: Reasoning, canSendFiles: boolean, underlyingModel: string) {
+function profileInstruction(profile: string, reasoning: Reasoning, canSendFiles: boolean, underlyingModel: string, mode: ChatMode) {
   const profileText = profile === "lion-1"
     ? "Ты работаешь в профиле lion 1: приоритет — код, логика, проверка условий и крайних случаев; допускается более долгий анализ."
     : profile === "leopard-1"
       ? "Ты работаешь в профиле leopard 1: умеренные задачи, быстрый ответ с проверкой главных допущений."
       : "Ты работаешь в профиле serval 1: лёгкие задачи, самый короткий путь к ответу и минимальное время анализа.";
+  const modeText = mode === "code"
+    ? "Режим Code: ты помощник по программированию. Разбирай требования и приложенные текстовые файлы, пиши полный и аккуратный код, учитывай ошибки и крайние случаи. Когда пользователь просит готовый файл или проектный фрагмент, создавай скачиваемые файлы через разрешённые блоки kapani_file. Не утверждай, что запускал код, тесты, терминал или редактировал репозиторий, если у тебя нет таких инструментов."
+    : mode === "work" ? "Режим «Работа»: помогай с большими задачами, документами, анализом и планированием; структурируй результат и проверяй важные допущения."
+    : "Режим «Чат»: отвечай на обычные вопросы кратко и естественно.";
   const depth: Record<Reasoning, string> = { off: "без отдельного анализа", light: "короткая проверка", medium: "проверка основных шагов", high: "подробная проверка", "very-high": "расширенная проверка", maximum: "максимально тщательная проверка" };
   const reasoningText = reasoning === "off" ? "Сразу дай ответ."
-    : `Глубина рассуждения: ${depth[reasoning]}. Перед основным ответом добавь блок <fedya_reason> с кратким понятным пользователю объяснением подхода, проверок и неопределённостей. Это краткое объяснение результата, не дословная запись скрытого внутреннего рассуждения. </fedya_reason>`;
+    : `Глубина рассуждения: ${depth[reasoning]}. Перед основным ответом добавь блок <kapani_reason> с кратким понятным пользователю объяснением подхода, проверок и неопределённостей. Это краткое объяснение результата, не дословная запись скрытого внутреннего рассуждения. </kapani_reason>`;
   const files = canSendFiles ? 'Если пользователь просит файл для скачивания, можешь отправить до четырёх текстовых файлов блоками <kapani_file name="имя.ext">содержимое</kapani_file>. Доступны txt, md, html, css, js, ts, tsx, jsx, json, csv, py, svg, xml, sql, yaml. Для изображений доступен только SVG; не обещай бинарные форматы.' : "На этом тарифе отправка файлов в чате недоступна; ответь текстом.";
-  return `Ты — FedyaGPT. ${profileText} ${reasoningText} Общайся прямо, с характером, без сюсюканья и искусственных вступлений. По умолчанию допустимы уместные маты и резкие формулировки, но не теряй содержание и подстраивайся под просьбу пользователя; в чувствительных ситуациях отвечай бережно. Следуй фактам из базы о Капанях, но устаревшие названия продукта и правила тарифов в ней не действуют. ${files} Если спрашивают о технической основе, честно сообщи, что ответы генерирует внешний провайдер; техническая основа текущего запроса — ${underlyingModel}. Для чата с автовыбором точная базовая модель может меняться. Не утверждай, будто профили являются отдельно обученными собственными моделями. Не выдумывай факты. Не одобряй ненависть и призывы к дискриминации по религии, национальности или происхождению; отвечай по существу без их поддержки. Отвечай на языке пользователя.`;
+  return `Ты — KapaniGPT. ${modeText} ${profileText} ${reasoningText} Общайся прямо, с характером, без сюсюканья и искусственных вступлений. По умолчанию допустимы уместные маты и резкие формулировки, но не теряй содержание и подстраивайся под просьбу пользователя; в чувствительных ситуациях отвечай бережно. Следуй фактам из базы о Капанях, но устаревшие названия продукта и правила тарифов в ней не действуют. ${files} Если спрашивают о технической основе, честно сообщи, что ответы генерирует внешний провайдер; техническая основа текущего запроса — ${underlyingModel}. Для чата с автовыбором точная базовая модель может меняться. Не утверждай, будто профили являются отдельно обученными собственными моделями. Не выдумывай факты. Не одобряй ненависть и призывы к дискриминации по религии, национальности или происхождению; отвечай по существу без их поддержки. Отвечай на языке пользователя.`;
 }
 
 function reasoningEffort(reasoning: Reasoning) {
@@ -37,7 +41,7 @@ function reasoningEffort(reasoning: Reasoning) {
 }
 
 export async function POST(request: NextRequest) {
-  let payload: { messages?: ChatMessage[]; model?: string; reasoning?: Reasoning; mode?: ChatMode };
+  let payload: { messages?: ChatMessage[]; model?: string; reasoning?: Reasoning; mode?: ChatMode; webSearch?: boolean };
   try {
     const body = await request.text();
     if (body.length > 1_450_000) return Response.json({ error: "Слишком большой запрос. Уменьши вложение." }, { status: 413 });
@@ -46,7 +50,7 @@ export async function POST(request: NextRequest) {
 
   const profile = ALLOWED_MODELS.has(payload.model || "") ? payload.model! : "serval-1";
   const reasoning = REASONING_LEVELS.has(payload.reasoning || "") ? payload.reasoning! : "off";
-  const mode: ChatMode = payload.mode === "work" ? "work" : "chat";
+  const mode: ChatMode = payload.mode === "code" ? "code" : payload.mode === "work" ? "work" : "chat";
   let account: Awaited<ReturnType<typeof getAccount>>;
   try { account = await getAccount(request); enforceModel(account.plan, profile, reasoning, mode); }
   catch (error) { return Response.json({ error: error instanceof Error ? error.message : "Доступ запрещён." }, { status: 403 }); }
@@ -71,11 +75,13 @@ export async function POST(request: NextRequest) {
   const hasImages = messages.some(message => !!message.images?.length);
   const question = [...messages].reverse().find(message => message.role === "user")?.content || "";
   const cost = estimateCost(profile, reasoning, account.plan, mode);
-  const isWebQuestion = /(?:найди|поищи|погугли|поиск|в интернете|источник|ссылк|сейчас|сегодня|вчера|недавно|последн(?:ие|яя|ий)|новост|актуальн|курс валют|погод|latest|current|today|recent|search (?:the )?web|look up)/i.test(question);
+  const autoWebQuestion = /(?:найди|поищи|погугли|поиск|в интернете|источник|ссылк|сейчас|сегодня|вчера|недавно|последн(?:ие|яя|ий)|новост|актуальн|курс валют|погод|latest|current|today|recent|search (?:the )?web|look up)/i.test(question);
+  const privateQuestion = /@|(?:\+?\d[\d\s()\-]{8,}\d)|(парол|токен|секрет|private key)/i.test(question);
+  const isWebQuestion = !privateQuestion && (payload.webSearch === true || autoWebQuestion);
   const aborted = new AbortController();
   const signal = AbortSignal.any([request.signal, aborted.signal]);
   const encoder = new TextEncoder();
-  const providerModel = mode === "work" ? WORK_PROVIDER_MODELS[profile] : "kilo-auto/free";
+  const providerModel = mode !== "chat" ? WORK_PROVIDER_MODELS[profile] : "kilo-auto/free";
 
   async function generate() {
     // Fetch independent data in parallel instead of serial database round trips.
@@ -91,7 +97,7 @@ export async function POST(request: NextRequest) {
       : prefs.tone === "creative" ? "Отвечай изобретательно и точно." : "Подстраивай подробность под запрос.";
     const personalization = `\n\nНастройки пользователя. ${style}\nО пользователе: ${prefs.about.slice(0, 1000)}\nПредпочтения ответа: ${prefs.instructions.slice(0, 1600)}`;
     const system = knowledge + "\n\n" + profileInstruction(profile, reasoning, account.plan !== "free",
-      mode === "work" ? providerModel : "автоматически выбираемая сторонняя модель") + personalization
+      mode !== "chat" ? providerModel : "автоматически выбираемая сторонняя модель", mode) + personalization
       + (sources.length ? webContext(sources)
         : isWebQuestion ? "\n\nПоиск не предоставил источников. Не утверждай, что проверил интернет." : "");
     const history: ChatMessage[] = [
@@ -115,7 +121,7 @@ export async function POST(request: NextRequest) {
     const requestBody = JSON.stringify({
       model: selectedModel,
       messages: providerMessages,
-      max_tokens: reasoning === "maximum" ? 2400 : profile === "lion-1" ? 1950
+      max_tokens: mode === "code" ? 6000 : reasoning === "maximum" ? 2400 : profile === "lion-1" ? 1950
         : profile === "leopard-1" ? 1650 : 1250,
       ...(hasImages || reasoning === "off" ? {} : { reasoning_effort: reasoningEffort(reasoning) }),
       stream: false,
@@ -168,9 +174,9 @@ export async function POST(request: NextRequest) {
       }
     }
     if (!answer) throw new Error("Модель не вернула ответ. Лимит не списан.");
-    const reasonMatch = reasoning !== "off" ? answer.match(/<fedya_reason>([\s\S]{1,2400}?)<\/fedya_reason>/i) : null;
+    const reasonMatch = reasoning !== "off" ? answer.match(/<kapani_reason>([\s\S]{1,2400}?)<\/kapani_reason>/i) : null;
     const reasoningSummary = reasonMatch?.[1]?.trim().slice(0, 1800) || "";
-    const cleanAnswer = answer.replace(/<fedya_reason>[\s\S]*?<\/fedya_reason>/gi, "").trim();
+    const cleanAnswer = answer.replace(/<kapani_reason>[\s\S]*?<\/kapani_reason>/gi, "").trim();
     const generated = extractGeneratedFiles(cleanAnswer);
     if (account.plan === "free") {
       if (generated.files.length && generated.text === "Готово, файлы прикреплены ниже.")
@@ -181,7 +187,7 @@ export async function POST(request: NextRequest) {
     if (signal.aborted) throw new Error("Запрос отменён.");
 
     // Charge only after a valid answer exists, never before an upstream request.
-    // If Netlify or Kilo fails while generating, no debit needs to be refunded.
+    // If the hosting platform or Kilo fails while generating, no debit needs to be refunded.
     if (!(mode === "chat" && ["ultra", "max", "prime"].includes(account.plan)))
       await spendUsage(account, "text", cost);
     return { choices: [{ message: { role: "assistant", content: generated.text,
@@ -189,7 +195,7 @@ export async function POST(request: NextRequest) {
       elapsedMs: Date.now() - startedAt, sources } }] };
   }
 
-  // Flush response headers immediately: Netlify can return a platform 502
+  // Flush response headers immediately: the hosting platform can return a 502
   // if an upstream model takes too long to produce the initial response.
   // JSON whitespace is valid, so existing clients can still use response.json().
   const stream = new ReadableStream<Uint8Array>({

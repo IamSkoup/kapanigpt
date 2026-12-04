@@ -2,8 +2,8 @@ import type { Metadata } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "FedyaGPT — чат и работа",
-  description: "FedyaGPT: чат, работа, история диалогов и файлы.",
+  title: "KapaniGPT — чат, работа и Code",
+  description: "KapaniGPT: чат, работа, история диалогов и файлы.",
   icons: {
     icon: "/favicon.svg",
     shortcut: "/favicon.svg",
