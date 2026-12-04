@@ -63,6 +63,20 @@ export default defineConfig(async ({ command }) => {
         inspectorPort: false,
         config: {
           ...localBindingConfig,
+          // Template storage bindings are only emulated in local previews.
+          // Production uses the existing PostgreSQL Hyperdrive connection.
+          ...(command === "build"
+            ? {
+                d1_databases: [],
+                r2_buckets: [],
+                hyperdrive: [
+                  {
+                    binding: "HYPERDRIVE",
+                    id: "8405e0eb18284df5900eb322f01351e6",
+                  },
+                ],
+              }
+            : {}),
           ...(command === "serve"
             ? {
                 services: [
