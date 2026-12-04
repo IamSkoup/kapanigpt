@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createUserWithEmailAndPassword, getIdToken, onAuthStateChanged, signInWithEmailAndPassword, signOut, updateProfile } from "firebase/auth";
 import { collection, deleteDoc, doc, getDocs, onSnapshot, orderBy, query, serverTimestamp, setDoc, updateDoc, writeBatch } from "firebase/firestore";
-import { ArrowUp, AudioLines, Check, ChevronDown, ChevronRight, CircleHelp, Clipboard, Code2, Download, FileCode2, FileText, Menu, MessageCircle, MoreHorizontal, PanelLeftClose, PanelLeftOpen, Pencil, Pin, Plus, Search, Settings2, ShieldCheck, Sparkles, Square, Trash2, WandSparkles, X, Crown, LockKeyhole, BrainCircuit, LoaderCircle, Zap, Gift, Sun, Moon } from "lucide-react";
+import { ArrowUp, AudioLines, Check, ChevronDown, ChevronRight, CircleHelp, Clipboard, Code2, Download, FileCode2, FileText, Globe, Menu, MessageCircle, MoreHorizontal, PanelLeftClose, PanelLeftOpen, Pencil, Pin, Plus, Search, Settings2, ShieldCheck, Sparkles, Square, Trash2, WandSparkles, X, Crown, LockKeyhole, BrainCircuit, LoaderCircle, Zap, Gift } from "lucide-react";
 import { auth, database } from "@/lib/firebase";
 import { MODEL_CHOICES, PLANS, REASONING, type ChatMode, type Plan, type Reasoning } from "@/lib/kapani";
 import { DEFAULT_PREFERENCES, type UserPreferences } from "@/lib/preferences-config";
@@ -11,6 +11,8 @@ import { type GeneratedFile } from "@/lib/response-files";
 
 type Attachment = { name: string; type: string; size: number; data?: string; text?: string };
 type WebSource = { title: string; url: string; snippet: string };
+type KapaniSession = { accessToken: string; expiresAt: number };
+type KapaniBank = { nickname: string; balance: number; plan: Plan; expiresAt: string | null };
 type ChatMessage = { reasoningSummary?: string; providerModel?: string; elapsedMs?: number; id: string; role: "user" | "assistant"; content: string; createdAt: number; attachments?: Attachment[]; generatedFiles?: GeneratedFile[]; sources?: WebSource[] };
 type Chat = { id: string; title: string; updatedAt: number; pinned?: boolean; mode: ChatMode };
 const DEFAULT_MODEL = "serval-1";
@@ -26,9 +28,9 @@ function niceDate(time: number) {
   return date.toLocaleDateString("ru-RU", { day: "numeric", month: "short" });
 }
 function prettySize(bytes: number) { return bytes < 1024 ? bytes + " Б" : bytes < 1048576 ? Math.round(bytes / 1024) + " КБ" : (bytes / 1048576).toFixed(1) + " МБ"; }
-function useLocalState<T>(key: string, initial: T) {
+function useLocalState<T>(key: string, initial: T, legacyKey?: string) {
   const [value, setValue] = useState<T>(initial);
-  useEffect(() => { try { const raw = localStorage.getItem(key); if (raw) setValue(JSON.parse(raw)); } catch {} }, [key]);
+  useEffect(() => { try { const current = localStorage.getItem(key); const raw = current || (legacyKey ? localStorage.getItem(legacyKey) : null); if (raw) { setValue(JSON.parse(raw)); if (!current) localStorage.setItem(key, raw); } } catch {} }, [key, legacyKey]);
   const change = useCallback((next: T) => { setValue(next); try { localStorage.setItem(key, JSON.stringify(next)); } catch {} }, [key]);
   return [value, change] as const;
 }
@@ -93,21 +95,23 @@ export default function Home() {
   const [messageBusy, setMessageBusy] = useState(false), [messageNotice, setMessageNotice] = useState("");
   const [renaming, setRenaming] = useState<string | null>(null), [renameValue, setRenameValue] = useState(""), [deleteTarget, setDeleteTarget] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
-  const [model, setModel] = useLocalState("fedya-model", DEFAULT_MODEL);
+  const [model, setModel] = useLocalState("kapani-model", DEFAULT_MODEL, "fedya-model");
   const [reasoning, setReasoning] = useState<Reasoning>("off"), [reasoningOpen, setReasoningOpen] = useState(false);
   const [reasoningPosition, setReasoningPosition] = useState(0);
   const [chatMode, setChatMode] = useState<ChatMode>("chat"), [temporaryChatStarted, setTemporaryChatStarted] = useState(false);
   const [preferences, setPreferences] = useState<UserPreferences>(DEFAULT_PREFERENCES);
   const [settingsTab, setSettingsTab] = useState<"account" | "personal" | "privacy" | "limits" | "appearance">("account");
   const [preferencesSaving, setPreferencesSaving] = useState(false), [preferencesMessage, setPreferencesMessage] = useState("");
-  const [compact, setCompact] = useLocalState("fedya-compact-ui", false);
-  const [theme, setTheme] = useLocalState<"dark" | "light">("fedya-theme", "dark");
+  const [compact, setCompact] = useLocalState("kapani-compact-ui", false, "fedya-compact-ui");
+  const [theme, setTheme] = useLocalState<"dark" | "light">("kapani-theme", "dark", "fedya-theme");
   const [confirmDeleteAll, setConfirmDeleteAll] = useState(false), [deletingAll, setDeletingAll] = useState(false);
   const [thinkingStatus, setThinkingStatus] = useState("Думаю…");
   const [usage, setUsage] = useState<Usage>(EMPTY_USAGE);
   const [claimingPromo, setClaimingPromo] = useState(false), [promoError, setPromoError] = useState("");
   const [shopOpen, setShopOpen] = useState(false), [checkoutPlan, setCheckoutPlan] = useState<Plan | null>(null), [buying, setBuying] = useState(false);
-  const [billingReady, setBillingReady] = useState(false);
+  const [kapaniSession, setKapaniSession] = useState<KapaniSession | null>(null), [kapaniBank, setKapaniBank] = useState<KapaniBank | null>(null);
+  const [loginNick, setLoginNick] = useState(""), [loginPassword, setLoginPassword] = useState(""), [loggingIn, setLoggingIn] = useState(false);
+  const [webSearchEnabled, setWebSearchEnabled] = useState(false);
   const [unlockSteps, setUnlockSteps] = useState<string[]>([]), [unlockIndex, setUnlockIndex] = useState(0);
   const [shopError, setShopError] = useState("");
   const fileRef = useRef<HTMLInputElement>(null), inputRef = useRef<HTMLTextAreaElement>(null), bottomRef = useRef<HTMLDivElement>(null);
@@ -115,11 +119,13 @@ export default function Home() {
   const abortRef = useRef<AbortController | null>(null), activeRef = useRef<string | null>(null), messagesRef = useRef<ChatMessage[]>([]);
   const modelName = MODEL_CHOICES.find(m => m.id === model)?.name || "serval 1";
   const tier = PLANS[usage.plan];
+  const displayPlan: Plan = usage.plan === "ultra" ? "pro" : usage.plan === "prime" ? "max" : usage.plan;
   const canWork = !["free", "plus"].includes(usage.plan);
+  const bankSessionValid = !!kapaniSession && kapaniSession.expiresAt > Date.now();
   const modeLocked = !!chatId || temporaryChatStarted || streaming;
   const activeRemaining = usage.remainingFiveHourPercent;
   const activeWeeklyRemaining = usage.remainingPercent;
-  const reasoningOptions = chatMode === "work" ? WORK_REASONING : CHAT_REASONING;
+  const reasoningOptions = chatMode !== "chat" ? WORK_REASONING : CHAT_REASONING;
   const reasoningIndex = Math.max(0, reasoningOptions.indexOf(reasoning));
 
   // React controls the textarea's value, so resize after *every* value change,
@@ -132,11 +138,9 @@ export default function Home() {
     textarea.style.overflowY = textarea.scrollHeight > 210 ? "auto" : "hidden";
   }, [prompt, uid]);
 
-  // Previous builds persisted a Kapani refresh token in sessionStorage.
-  // Bank credentials must no longer survive checkout or page reloads.
-  useEffect(() => { try { sessionStorage.removeItem("kapani-ai-login"); } catch {} }, []);
+  // Kapani bank tokens are kept in React memory only and are cleared when checkout closes.
   const authorizationHeaders = useCallback(async (): Promise<Record<string, string>> => {
-    // FedyaGPT chat, usage and entitlements always belong to Firebase.
+    // KapaniGPT chat, usage and entitlements always belong to Firebase.
     // A temporary Kapani bank login must never switch the current user.
     const user = auth.currentUser;
     if (!user) throw new Error("Firebase ещё подключается. Подожди секунду.");
@@ -164,8 +168,8 @@ export default function Home() {
       await refreshUsage();
       const scheduled = new Date(result.startsAt).getTime() > Date.now() + 2000;
       setUnlockSteps(scheduled
-        ? ["Неделя Fedya AI plus за тобой!", "Она начнётся " + new Date(result.startsAt).toLocaleDateString("ru-RU") + ", когда закончится текущая подписка."]
-        : ["Fedya AI plus бесплатно на 7 дней!", "В чате увеличен лимит сообщений", "Подписка действует до " + new Date(result.expiresAt).toLocaleDateString("ru-RU")]);
+        ? ["Неделя Kapani AI plus за тобой!", "Она начнётся " + new Date(result.startsAt).toLocaleDateString("ru-RU") + ", когда закончится текущая подписка."]
+        : ["Kapani AI plus бесплатно на 7 дней!", "В чате увеличен лимит сообщений", "Подписка действует до " + new Date(result.expiresAt).toLocaleDateString("ru-RU")]);
       setUnlockIndex(0);
       setSettingsOpen(false); setMobileSidebar(false);
     } catch (error) {
@@ -205,42 +209,90 @@ export default function Home() {
     finally { setPreferencesSaving(false); }
   }
 
+  function closeShop() {
+    setShopOpen(false); setCheckoutPlan(null); setShopError("");
+    setKapaniSession(null); setKapaniBank(null); setLoginPassword("");
+  }
+
+  async function loginKapani() {
+    if (loggingIn || !loginNick.trim() || !loginPassword) return;
+    setLoggingIn(true); setShopError("");
+    try {
+      const response = await fetch("/api/kapani/login", { method: "POST",
+        headers: { "Content-Type": "application/json", ...await authorizationHeaders() },
+        body: JSON.stringify({ login: loginNick.trim(), password: loginPassword }) });
+      const result = await response.json() as { nickname?: string; balance?: number; plan?: Plan; expiresAt?: string | null; accessToken?: string; expiresIn?: number; error?: string };
+      if (!response.ok || !result.accessToken || !result.nickname || typeof result.balance !== "number" || !Number.isSafeInteger(result.balance))
+        throw new Error(result.error || "Не удалось подтвердить счёт Капаней.");
+      setKapaniSession({ accessToken: result.accessToken, expiresAt: Date.now() + Math.max(60, result.expiresIn || 3600) * 1000 });
+      setKapaniBank({ nickname: result.nickname, balance: result.balance, plan: result.plan || "free", expiresAt: result.expiresAt || null });
+      setLoginPassword("");
+    } catch (e) { setShopError(e instanceof Error ? e.message : "Ошибка входа в Капани."); }
+    finally { setLoggingIn(false); }
+  }
+
   async function buyPlan(plan: Plan) {
-    if (plan === "free" || plan === "prime" || buying) return;
+    if (!uid || !["plus", "pro", "max"].includes(plan) || buying) return;
+    if (!kapaniSession || kapaniSession.expiresAt <= Date.now()) {
+      setKapaniSession(null); setKapaniBank(null);
+      setShopError("Сессия Капаней закончилась. Войди в банк заново.");
+      return;
+    }
     setBuying(true); setShopError("");
     try {
-      const response = await fetch("/api/billing", { method: "POST", headers: {
-        "Content-Type": "application/json", ...await authorizationHeaders(),
-      }, body: JSON.stringify({ plan }) });
-      const result = await response.json() as { status?: string; url?: string; error?: string };
-      if (!response.ok) throw new Error(result.error || "Не удалось создать платёж.");
-      if (result.status === "completed") { await refreshUsage(); setShopOpen(false); setCheckoutPlan(null); return; }
-      if (!result.url) throw new Error("Ссылка на оплату не получена.");
-      window.location.assign(result.url);
-    } catch (e) { setShopError(e instanceof Error ? e.message : "Ошибка оплаты."); }
+      const key = "kapani-gpt-pending-purchase:" + uid;
+      let pending: { id?: string; plan?: string } | null = null;
+      try { const raw = localStorage.getItem(key); if (raw) pending = JSON.parse(raw) as { id?: string; plan?: string }; } catch {}
+      if (pending?.id && pending.plan !== plan) throw new Error("Сначала повтори незавершённую покупку того же тарифа.");
+      const purchaseId = pending?.id || globalThis.crypto?.randomUUID?.();
+      if (!purchaseId) throw new Error("Браузер не поддерживает безопасный номер покупки.");
+      if (!pending?.id) {
+        try { localStorage.setItem(key, JSON.stringify({ id: purchaseId, plan })); }
+        catch { throw new Error("Не удалось сохранить номер покупки. Разреши хранилище браузера и повтори."); }
+      }
+      const response = await fetch("/api/kapani/purchase", { method: "POST",
+        headers: { "Content-Type": "application/json", "x-kapani-token": kapaniSession.accessToken, ...await authorizationHeaders() },
+        body: JSON.stringify({ plan, purchaseId }) });
+      const result = await response.json() as { success?: boolean; plan?: string; balance?: number; expiresAt?: string; nickname?: string; error?: string };
+      if (!response.ok || result.success !== true || typeof result.balance !== "number" || !result.expiresAt)
+        throw new Error(result.error || "Банк не подтвердил списание.");
+      try { localStorage.removeItem(key); } catch {}
+      const expiry = new Date(result.expiresAt);
+      setUnlockSteps([
+        PLANS[plan].name + " подключена на 7 дней",
+        "Списано " + PLANS[plan].price.toLocaleString("ru-RU") + " капанёвских рублей",
+        "Остаток на счёте: " + result.balance.toLocaleString("ru-RU") + " капанёвских рублей",
+        "Подписка действует до " + expiry.toLocaleDateString("ru-RU"),
+      ]);
+      setUnlockIndex(0);
+      closeShop();
+      await refreshUsage().catch(() => {});
+    } catch (e) { setShopError(e instanceof Error ? e.message : "Ошибка оплаты подписки."); }
     finally { setBuying(false); }
   }
 
+  // Settle only a legacy YooKassa payment if the user returns from an old checkout.
   useEffect(() => {
-    if (!uid) return;
+    if (!uid || !new URLSearchParams(window.location.search).has("payment")) return;
+    let active = true;
     void (async () => {
       try {
         const response = await fetch("/api/billing", { headers: await authorizationHeaders(), cache: "no-store" });
-        const result = await response.json() as { status?: string; configured?: boolean; error?: string };
-        setBillingReady(!!result.configured);
+        const result = await response.json() as { status?: string; error?: string };
+        if (!active) return;
         if (response.ok && result.status === "completed") await refreshUsage();
-        if (new URLSearchParams(location.search).has("payment")) {
-          if (result.status === "pending") setError("Платёж ещё обрабатывается. Обнови страницу чуть позже.");
-          else if (result.status === "canceled") setError("Платёж отменён. Подписка не активирована.");
-          else if (!response.ok) setError(result.error || "Не удалось проверить платёж.");
-          history.replaceState(null, "", location.pathname);
-        }
-      } catch { /* A billing outage must not prevent chat use. */ }
+        else if (result.status === "pending") setError("Старый платёж ещё обрабатывается. Обнови страницу позже.");
+        else if (result.status === "canceled") setError("Старый платёж отменён. Подписка не активирована.");
+        else if (!response.ok) setError(result.error || "Не удалось проверить старый платёж.");
+        history.replaceState(null, "", window.location.pathname);
+      } catch { /* Legacy payment status must not block chat. */ }
     })();
+    return () => { active = false; };
   }, [uid, authorizationHeaders, refreshUsage]);
 
   useEffect(() => onAuthStateChanged(auth, user => {
     if (lastAuthUid.current !== (user?.uid || null)) {
+      setKapaniSession(null); setKapaniBank(null); setLoginPassword("");
       setUsage(EMPTY_USAGE);
       setPromoError("");
       setPreferences(DEFAULT_PREFERENCES);
@@ -291,7 +343,7 @@ export default function Home() {
   useEffect(() => {
     if (!uid) return;
     return onSnapshot(query(collection(database, "users", uid, "chats"), orderBy("updatedAt", "desc")), snap => {
-      setChats(snap.docs.map(d => ({ id: d.id, title: String(d.data().title || "Новый чат"), updatedAt: d.data().updatedAt?.toMillis?.() || Date.now(), pinned: !!d.data().pinned, mode: d.data().mode === "work" ? "work" : "chat" })));
+      setChats(snap.docs.map(d => ({ id: d.id, title: String(d.data().title || "Новый чат"), updatedAt: d.data().updatedAt?.toMillis?.() || Date.now(), pinned: !!d.data().pinned, mode: d.data().mode === "code" ? "code" : d.data().mode === "work" ? "work" : "chat" })));
     }, e => setAuthError("Firestore: " + e.message));
   }, [uid]);
   useEffect(() => {
@@ -322,8 +374,8 @@ export default function Home() {
     return () => document.removeEventListener("pointerdown", closeOnOutside);
   }, [messageMenuId]);
 
-  function newChat() { abortRef.current?.abort(); setChatId(null); setChatMode("chat"); setReasoning("off"); setReasoningPosition(0); setTemporaryChatStarted(false); setMessages([]); messagesRef.current = []; setPrompt(""); setAttachments([]); setMessageMenuId(null); setEditingMessageId(null); setMessageConfirm(null); setMessageNotice(""); setError(""); setStreamedText(""); setStreaming(false); setMobileSidebar(false); setTimeout(() => inputRef.current?.focus(), 40); }
-  function changeMode(next: ChatMode) { if (modeLocked || (next === "work" && !canWork)) return; setChatMode(next); setReasoning("off"); setReasoningPosition(0); setModelOpen(false); setReasoningOpen(false); }
+  function newChat() { abortRef.current?.abort(); setChatId(null); setChatMode("chat"); setWebSearchEnabled(false); setReasoning("off"); setReasoningPosition(0); setTemporaryChatStarted(false); setMessages([]); messagesRef.current = []; setPrompt(""); setAttachments([]); setMessageMenuId(null); setEditingMessageId(null); setMessageConfirm(null); setMessageNotice(""); setError(""); setStreamedText(""); setStreaming(false); setMobileSidebar(false); setTimeout(() => inputRef.current?.focus(), 40); }
+  function changeMode(next: ChatMode) { if (modeLocked || (next !== "chat" && !canWork)) return; setChatMode(next); setReasoning("off"); setReasoningPosition(0); setModelOpen(false); setReasoningOpen(false); }
   async function editChat(id: string, changes: Record<string, unknown>) { if (!uid) return; await updateDoc(doc(database, "users", uid, "chats", id), { ...changes, updatedAt: serverTimestamp() }); }
   async function removeChat(id: string) {
     if (!uid) return;
@@ -407,7 +459,7 @@ export default function Home() {
     let providerModel = "", elapsedMs = 0;
     let sources: WebSource[] = [];
     try {
-      const response = await fetch("/api/chat", { method: "POST", headers: { "Content-Type": "application/json", ...await authorizationHeaders() }, body: JSON.stringify({ messages: prior, mode: chatMode, model: chatMode === "work" ? model : DEFAULT_MODEL, reasoning }), signal: controller.signal });
+      const response = await fetch("/api/chat", { method: "POST", headers: { "Content-Type": "application/json", ...await authorizationHeaders() }, body: JSON.stringify({ messages: prior, mode: chatMode, model: chatMode !== "chat" ? model : DEFAULT_MODEL, reasoning, webSearch: webSearchEnabled }), signal: controller.signal });
       if (!response.ok) { const data = await response.json().catch(() => ({})) as { error?: string }; throw new Error(data.error || "Ошибка сервера " + response.status); }
       const initial = await response.json() as { error?: string; usage?: Usage; choices?: Array<{ message?: { content?: string; files?: GeneratedFile[]; sources?: WebSource[]; reasoningSummary?: string; providerModel?: string; elapsedMs?: number } }> };
       if (initial.error) throw new Error(initial.error);
@@ -511,9 +563,9 @@ export default function Home() {
     setTimeout(() => URL.revokeObjectURL(url), 1200);
   }
   function exportChat() {
-    const title = chats.find(c => c.id === chatId)?.title || "FedyaGPT", md = "# " + title + "\n\n" + messages.map(m => "## " + (m.role === "user" ? "Вы" : "FedyaGPT") + "\n\n" + m.content + "\n").join("\n");
+    const title = chats.find(c => c.id === chatId)?.title || "KapaniGPT", md = "# " + title + "\n\n" + messages.map(m => "## " + (m.role === "user" ? "Вы" : "KapaniGPT") + "\n\n" + m.content + "\n").join("\n");
     const url = URL.createObjectURL(new Blob([md], { type: "text/markdown;charset=utf-8" })), anchor = document.createElement("a");
-    anchor.href = url; anchor.download = "FedyaGPT-chat.md"; anchor.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
+    anchor.href = url; anchor.download = "KapaniGPT-chat.md"; anchor.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
   function speakMessage(text: string) { if (!("speechSynthesis" in window)) return; speechSynthesis.cancel(); const utterance = new SpeechSynthesisUtterance(text); utterance.lang = "ru-RU"; speechSynthesis.speak(utterance); }
   function recordVoice() {
@@ -525,7 +577,7 @@ export default function Home() {
   const groupedChats = chats.filter(c => c.title.toLowerCase().includes(search.toLowerCase())), pinnedChats = groupedChats.filter(c => c.pinned), recentChats = groupedChats.filter(c => !c.pinned), activeTitle = chats.find(c => c.id === chatId)?.title;
   function renderChatItem(chat: Chat) {
     return <div className={"chat-item " + (chatId === chat.id ? "active" : "")} key={chat.id}>
-      <button className="chat-open" onClick={() => { setChatId(chat.id); setChatMode(chat.mode); setTemporaryChatStarted(false); setReasoning("off"); setReasoningPosition(0); setError(""); setMobileSidebar(false); }}><MessageCircle size={15} /><span>{chat.title}</span>{chat.mode === "work" && <span className="chat-mode-dot" title="Работа"/>}</button>
+      <button className="chat-open" onClick={() => { setChatId(chat.id); setChatMode(chat.mode); setTemporaryChatStarted(false); setReasoning("off"); setReasoningPosition(0); setError(""); setMobileSidebar(false); }}><MessageCircle size={15} /><span>{chat.title}</span>{chat.mode !== "chat" && <span className="chat-mode-dot" title={chat.mode === "code" ? "Code" : "Работа"}/> }</button>
       <button className="chat-menu-button" aria-label="Действия с чатом" onClick={() => setMenuId(menuId === chat.id ? null : chat.id)}><MoreHorizontal size={17} /></button>
       {menuId === chat.id && <div className="chat-menu"><button onClick={() => { setRenameValue(chat.title); setRenaming(chat.id); setMenuId(null); }}><Pencil size={14} /> Переименовать</button><button onClick={() => { editChat(chat.id, { pinned: !chat.pinned }); setMenuId(null); }}><Pin size={14} /> {chat.pinned ? "Открепить" : "Закрепить"}</button><button className="delete-item" onClick={() => { setDeleteTarget(chat.id); setMenuId(null); }}><Trash2 size={14} /> Удалить</button></div>}
       {renaming === chat.id && <div className="rename-overlay"><input autoFocus value={renameValue} onChange={e => setRenameValue(e.target.value)} onKeyDown={e => { if (e.key === "Enter") { editChat(chat.id, { title: renameValue.trim() || chat.title }); setRenaming(null); } if (e.key === "Escape") setRenaming(null); }} /><button onClick={() => { editChat(chat.id, { title: renameValue.trim() || chat.title }); setRenaming(null); }}><Check size={15} /></button></div>}
@@ -550,7 +602,7 @@ export default function Home() {
               <button className="message-edit-save" disabled={messageBusy || !editingMessageText.trim()} onClick={() => submitMessageEdit(m, laterCount)}><Check size={14}/> Сохранить</button></div>
           </div> : m.content && <div className={m.role === "user" ? "user-bubble" : "assistant-copy"}>{m.role === "user" ? m.content : renderText(m.content)}</div>}
           {m.role === "assistant" && !!m.reasoningSummary && <details className="reasoning-summary"><summary>Как я подошёл к ответу</summary><div>{renderText(m.reasoningSummary)}</div></details>}
-          {m.role === "assistant" && !!m.providerModel && <div className="response-meta">{m.providerModel === "kilo-auto/free" ? "Автовыбор" : m.providerModel.split("/").pop()?.replace(":free", "")} · ответ за {(m.elapsedMs! / 1000).toFixed(1)} с</div>}
+          {m.role === "assistant" && !!m.elapsedMs && <div className="response-meta">Ответ за {(m.elapsedMs / 1000).toFixed(1)} с</div>}
           {!!m.sources?.length && <div className="web-sources"><strong>Источники из интернета</strong><div>{m.sources.map((source, i) => <a key={i} href={source.url} target="_blank" rel="noopener noreferrer" title={source.snippet}><span>[{i + 1}]</span> {source.title}</a>)}</div></div>}
           {!!m.generatedFiles?.length && m.generatedFiles.some(file => file.mime === "image/svg+xml") &&
             <div className="svg-previews">{m.generatedFiles.filter(file => file.mime === "image/svg+xml").map((file, i) =>
@@ -582,16 +634,16 @@ export default function Home() {
       <div className="auth-brand"><span className="auth-brand-symbol"><Sparkles size={22}/></span><span>Kapani<span>GPT</span></span></div>
       {authReady ? <>
         <h1>{authMode === "register" ? "Создай свой аккаунт" : "С возвращением"}</h1>
-        <p className="auth-subtitle">Личные чаты, история и модели FedyaGPT. Войти нужно один раз — дальше сессия сохранится.</p>
+        <p className="auth-subtitle">Личные чаты, история и модели KapaniGPT. Войти нужно один раз — дальше сессия сохранится.</p>
         <div className="auth-tabs"><button className={authMode === "login" ? "active" : ""} onClick={() => { setAuthMode("login"); setAuthError(""); }}>Вход</button><button className={authMode === "register" ? "active" : ""} onClick={() => { setAuthMode("register"); setAuthError(""); }}>Регистрация</button></div>
         <form className="auth-form" onSubmit={submitFirebaseAuth}>
           {authMode === "register" && <label>Никнейм<input value={authNickname} onChange={e => setAuthNickname(e.target.value)} placeholder="Как тебя называть" minLength={2} maxLength={40} required autoComplete="nickname"/></label>}
           <label>Электронная почта<input value={authEmail} onChange={e => setAuthEmail(e.target.value)} placeholder="you@example.com" type="email" required autoComplete="email"/></label>
           <label>Пароль<input value={authPassword} onChange={e => setAuthPassword(e.target.value)} placeholder="Не менее 6 символов" type="password" minLength={6} required autoComplete={authMode === "register" ? "new-password" : "current-password"}/></label>
           {authError && <div className="auth-error"><CircleHelp size={15}/>{authError}</div>}
-          <button className="auth-submit" disabled={authBusy}>{authBusy ? <LoaderCircle size={18} className="spinning"/> : <ArrowUp size={18}/>} {authMode === "register" ? "Зарегистрироваться" : "Войти в FedyaGPT"}</button>
+          <button className="auth-submit" disabled={authBusy}>{authBusy ? <LoaderCircle size={18} className="spinning"/> : <ArrowUp size={18}/>} {authMode === "register" ? "Зарегистрироваться" : "Войти в KapaniGPT"}</button>
         </form>
-        {authMode === "register" && <p className="auth-opening-note"><Gift size={15}/> После регистрации можно забрать Fedya AI plus на 7 дней бесплатно — в честь открытия.</p>}
+        {authMode === "register" && <p className="auth-opening-note"><Gift size={15}/> После регистрации можно забрать Kapani AI plus на 7 дней бесплатно — в честь открытия.</p>}
         <p className="auth-footnote">Аккаунт защищён Firebase Authentication. У каждого пользователя отдельная история переписки.</p>
       </> : <div className="auth-loading"><LoaderCircle size={22} className="spinning"/> Проверяю сессию…</div>}
     </div>
@@ -605,21 +657,22 @@ export default function Home() {
       <div className="sidebar-divider" />
       <div className="sidebar-scroll">{!!pinnedChats.length && <section className="chat-section"><div className="section-caption">Закреплённые</div>{pinnedChats.map(renderChatItem)}</section>}<section className="chat-section"><div className="section-caption">Недавние <span className="count-chip">{recentChats.length}</span></div>{recentChats.length ? recentChats.map(renderChatItem) : <div className="empty-history">Твои диалоги появятся здесь</div>}</section></div>
       <div className="sidebar-bottom">
-        {usage.promoEligible && <div className="opening-offer"><div className="opening-offer-top"><Gift size={18}/><span>Подарок к открытию</span></div><strong>7 дней Fedya AI plus</strong><p>Бесплатно. Один раз на аккаунт. Без привязки карты.</p><button onClick={claimOpeningPromo} disabled={claimingPromo}>{claimingPromo ? <LoaderCircle size={15} className="spinning"/> : <Crown size={15}/>} {claimingPromo ? "Активируем…" : "Забрать бесплатно"}<ChevronRight size={15}/></button>{promoError && <small className="opening-offer-error">{promoError}</small>}</div>}
-        <button className="upgrade-side" onClick={() => setShopOpen(true)}><Crown size={17}/><span>{usage.plan === "free" ? "Улучшить тариф" : tier.name}</span><ChevronRight size={15}/></button><button className="profile" onClick={openSettings}><span className="avatar">K</span><span className="profile-text"><b>{auth.currentUser?.displayName || auth.currentUser?.email || "FedyaGPT"}</b><small>{tier.name}</small></span><Settings2 size={17} /></button></div>
+        {usage.promoEligible && <div className="opening-offer"><div className="opening-offer-top"><Gift size={18}/><span>Подарок к открытию</span></div><strong>7 дней Kapani AI plus</strong><p>Бесплатно. Один раз на аккаунт. Без привязки карты.</p><button onClick={claimOpeningPromo} disabled={claimingPromo}>{claimingPromo ? <LoaderCircle size={15} className="spinning"/> : <Crown size={15}/>} {claimingPromo ? "Активируем…" : "Забрать бесплатно"}<ChevronRight size={15}/></button>{promoError && <small className="opening-offer-error">{promoError}</small>}</div>}
+        <button className="upgrade-side" onClick={() => setShopOpen(true)}><Crown size={17}/><span>{usage.plan === "free" ? "Улучшить тариф" : tier.name}</span><ChevronRight size={15}/></button><button className="profile" onClick={openSettings}><span className="avatar">K</span><span className="profile-text"><b>{auth.currentUser?.displayName || auth.currentUser?.email || "KapaniGPT"}</b><small>{tier.name}</small></span><Settings2 size={17} /></button></div>
     </aside>
     <main className={"main-area " + (!sidebar ? "wide-area" : "")}>
       <header className="topbar"><div className="topbar-left">
         {!sidebar && <button className="icon-button desktop-show" aria-label="Открыть панель" onClick={() => setSidebar(true)}><PanelLeftOpen size={20} /></button>}
         <button className="icon-button mobile-menu" aria-label="Открыть меню" onClick={() => setMobileSidebar(true)}><Menu size={21} /></button>
-        {!canWork ? <span className="top-brand-name">FedyaGPT</span> : <div className="mode-switch" title={modeLocked ? "Режим закреплён за этой перепиской. Создай новый чат, чтобы его сменить." : "Выбери режим для нового чата"}>
+        {!canWork ? <span className="top-brand-name">KapaniGPT</span> : <div className="mode-switch" title={modeLocked ? "Режим закреплён за этой перепиской. Создай новый чат, чтобы его сменить." : "Выбери режим для нового чата"}>
           <button className={chatMode === "chat" ? "active" : ""} disabled={modeLocked} onClick={() => changeMode("chat")}><MessageCircle size={15}/> Чат</button>
           <button className={chatMode === "work" ? "active" : ""} disabled={modeLocked} onClick={() => changeMode("work")}><Code2 size={15}/> Работа</button>
+          <button className={chatMode === "code" ? "active" : ""} disabled={modeLocked} onClick={() => changeMode("code")}><FileCode2 size={15}/> Code</button>
           {modeLocked && <LockKeyhole size={13} className="mode-lock"/>}
         </div>}
-      </div><div className="topbar-right"><button className="icon-button theme-button" title={theme === "dark" ? "Светлая тема" : "Тёмная тема"} aria-label="Сменить тему" onClick={() => setTheme(theme === "dark" ? "light" : "dark")}>{theme === "dark" ? <Sun size={18}/> : <Moon size={18}/>}</button>{usage.promoEligible && <button className="mobile-promo-button" onClick={claimOpeningPromo} disabled={claimingPromo} title="7 дней Fedya AI plus бесплатно"><Gift size={16}/> Plus на 7 дней</button>}<button className="usage-chip" onClick={() => { setSettingsTab("limits"); setSettingsOpen(true); }} title="Лимиты"><span className="usage-chip-track"><span style={{ width: activeRemaining + "%" }}/></span>{activeRemaining}%</button><button className="icon-button" title="Настройки" onClick={openSettings}><Settings2 size={19}/></button>{chatId && <button className="icon-button export-button" title="Экспорт чата" onClick={exportChat}><Download size={18}/></button>}</div></header>
+      </div><div className="topbar-right">{usage.promoEligible && <button className="mobile-promo-button" onClick={claimOpeningPromo} disabled={claimingPromo} title="7 дней Kapani AI plus бесплатно"><Gift size={16}/> Plus на 7 дней</button>}<button className="usage-chip" onClick={() => { setSettingsTab("limits"); setSettingsOpen(true); }} title="Лимиты"><span className="usage-chip-track"><span style={{ width: activeRemaining + "%" }}/></span>{activeRemaining}%</button><button className="icon-button" title="Настройки" onClick={openSettings}><Settings2 size={19}/></button>{chatId && <button className="icon-button export-button" title="Экспорт чата" onClick={exportChat}><Download size={18}/></button>}</div></header>
       <div className={"chat-viewport " + (!messages.length && !streaming ? "is-home" : "")}>
-        {!messages.length && !streaming ? <div className="home-content"><div className="hero-emblem"><Sparkles size={27} strokeWidth={1.7} /></div><h1>{chatMode === "work" ? "С чем поработаем?" : "С чего начнём?"}</h1><p>{chatMode === "work" ? "Код, документы и сложные задачи." : "Просто напиши, что нужно."}</p><div className="suggestions"><button onClick={() => { setPrompt("Придумай интересную идею для нового проекта и распиши, как её реализовать."); inputRef.current?.focus(); }}><WandSparkles size={16} /> Идея <ChevronRight size={14} /></button><button onClick={() => { setPrompt("Помоги мне написать чистый и понятный код."); inputRef.current?.focus(); }}><Code2 size={16} /> Код <ChevronRight size={14} /></button><button onClick={() => { setPrompt("Объясни сложную тему простыми словами, с примером."); inputRef.current?.focus(); }}><CircleHelp size={16} /> Разобраться <ChevronRight size={14} /></button></div></div>
+        {!messages.length && !streaming ? <div className="home-content"><div className="hero-emblem"><Sparkles size={27} strokeWidth={1.7} /></div><h1>{chatMode === "work" ? "С чем поработаем?" : chatMode === "code" ? "Что будем программировать?" : "С чего начнём?"}</h1><p>{chatMode === "code" ? "Пиши код, разбирай файлы и получай готовые материалы." : chatMode === "work" ? "Документы, анализ и сложные задачи." : "Просто напиши, что нужно."}</p><div className="suggestions"><button onClick={() => { setPrompt("Придумай интересную идею для нового проекта и распиши, как её реализовать."); inputRef.current?.focus(); }}><WandSparkles size={16} /> Идея <ChevronRight size={14} /></button><button onClick={() => { setPrompt("Помоги мне написать чистый и понятный код."); inputRef.current?.focus(); }}><Code2 size={16} /> Код <ChevronRight size={14} /></button><button onClick={() => { setPrompt("Объясни сложную тему простыми словами, с примером."); inputRef.current?.focus(); }}><CircleHelp size={16} /> Разобраться <ChevronRight size={14} /></button></div></div>
         : <div className="conversation"><div className="conversation-title">{activeTitle || "Новый чат"}</div>
           {messages.map(renderMessageItem)}
           {streaming && <article className="message message-assistant"><div className="message-inner"><div className="assistant-mark"><Sparkles size={16} /></div><div className="message-body">{streamedText ? <div className="assistant-copy">{renderText(streamedText)}<span className="stream-cursor" /></div> : <div className="thinking"><span /><span /><span /><em>{thinkingStatus}</em></div>}</div></div></article>}
@@ -628,27 +681,28 @@ export default function Home() {
         </div>}
       </div>
       <div className={"composer-dock " + (!messages.length && !streaming ? "home-composer" : "")}><div className="composer-wrap">{error && <div className="error-banner"><CircleHelp size={16} /><span>{error}</span><button onClick={() => setError("")}><X size={15} /></button></div>}{authError && <div className="error-banner"><CircleHelp size={16} /><span>{authError}</span></div>}<div className={"composer " + (streaming ? "is-generating" : "")}>{!!attachments.length && <div className="attachment-list">{attachments.map((a,i) => <div className="attachment-chip" key={i}>{a.data ? <img src={a.data} alt="" /> : <span className="file-square"><FileCode2 size={17} /></span>}<div><b title={a.name}>{a.name}</b><small>{prettySize(a.size)}</small></div><button aria-label={"Убрать " + a.name} onClick={() => setAttachments(old => old.filter((_, index) => index !== i))}><X size={14} /></button></div>)}</div>}
-        <textarea ref={inputRef} rows={2} value={prompt} onChange={e => setPrompt(e.target.value)} onKeyDown={e => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); askAI(); } }} placeholder="Спроси что угодно" aria-label="Сообщение для FedyaGPT" />
+        <textarea ref={inputRef} rows={2} value={prompt} onChange={e => setPrompt(e.target.value)} onKeyDown={e => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); askAI(); } }} placeholder="Спроси что угодно" aria-label="Сообщение для KapaniGPT" />
         <div className="composer-toolbar"><div className="tool-left">
           <input ref={fileRef} type="file" hidden multiple accept="image/png,image/jpeg,image/webp,.txt,.md,.csv,.json,.js,.ts,.tsx,.jsx,.py,.html,.css,.xml,.yaml,.yml,.log,.sql" onChange={e => { if (e.target.files) addFiles(e.target.files); e.target.value = ""; }} />
           <button className="tool-icon" title="Прикрепить файл" onClick={() => fileRef.current?.click()} disabled={uploading || attachments.length >= 4}><Plus size={21}/></button>
+          <button className={"tool-icon web-search-toggle " + (webSearchEnabled ? "active" : "")} title={webSearchEnabled ? "Выключить поиск в интернете" : "Искать в интернете"} aria-label="Поиск в интернете" aria-pressed={webSearchEnabled} onClick={() => setWebSearchEnabled(value => !value)}><Globe size={17}/></button>
           <span className="toolbar-divider"/>
-          {chatMode === "work" && canWork && <div className="model-trigger composer-model-trigger"><button className="model-pill model-selector" onClick={() => { setModelOpen(!modelOpen); setReasoningOpen(false); }}><Sparkles size={14}/><span>{modelName}</span><ChevronDown size={13}/></button>{modelOpen && <div className="model-dropdown composer-model-dropdown"><div className="dropdown-label">Выбор профиля</div>{MODEL_CHOICES.map((m, index) => <button key={m.id} style={{ animationDelay: index * 55 + "ms" }} className={"model-option animated-choice " + (model === m.id ? "selected" : "")} onClick={() => { setModel(m.id); setModelOpen(false); }}><span className="model-option-mark"><Sparkles size={17}/></span><span><b>{m.name}</b><small>{m.detail}</small></span>{model === m.id && <Check size={16}/>}</button>)}</div>}</div>}
-          <div className="reasoning-wrapper"><button className={"tool-mode reasoning-mode animated-choice " + (reasoning !== "off" ? "activated " : "") + (reasoning === "maximum" && chatMode === "work" ? "max-reasoning" : "")} onClick={() => {
+          {chatMode !== "chat" && canWork && <div className="model-trigger composer-model-trigger"><button className="model-pill model-selector" onClick={() => { setModelOpen(!modelOpen); setReasoningOpen(false); }}><Sparkles size={14}/><span>{modelName}</span><ChevronDown size={13}/></button>{modelOpen && <div className="model-dropdown composer-model-dropdown"><div className="dropdown-label">Выбор профиля</div>{MODEL_CHOICES.map((m, index) => <button key={m.id} style={{ animationDelay: index * 55 + "ms" }} className={"model-option animated-choice " + (model === m.id ? "selected" : "")} onClick={() => { setModel(m.id); setModelOpen(false); }}><span className="model-option-mark"><Sparkles size={17}/></span><span><b>{m.name}</b><small>{m.detail}</small></span>{model === m.id && <Check size={16}/>}</button>)}</div>}</div>}
+          <div className="reasoning-wrapper"><button className={"tool-mode reasoning-mode animated-choice " + (reasoning !== "off" ? "activated " : "") + (reasoning === "maximum" && chatMode !== "chat" ? "max-reasoning" : "")} onClick={() => {
             setReasoningOpen(!reasoningOpen); setModelOpen(false);
-          }}><BrainCircuit size={15}/><span className={reasoning === "maximum" && chatMode === "work" ? "max-reasoning-label" : ""}>{reasoning === "off" ? "Без рассуждения" : REASONING.find(r => r.id === reasoning)?.name}</span><ChevronDown size={12}/></button>
-            {reasoningOpen && <div className={"reasoning-menu reasoning-panel " + (reasoning === "maximum" && chatMode === "work" ? "max-active" : "")}>
-              <div className="reasoning-heading">{chatMode === "work" ? "Глубина рассуждений · Работа" : "Уровень рассуждения"}</div>
-              <div className={"reasoning-current " + (reasoning === "maximum" && chatMode === "work" ? "max-reasoning-label" : "")}>{reasoning === "off" ? "Выключено" : REASONING.find(r => r.id === reasoning)?.name}</div>
+          }}><BrainCircuit size={15}/><span className={reasoning === "maximum" && chatMode !== "chat" ? "max-reasoning-label" : ""}>{reasoning === "off" ? "Без рассуждения" : REASONING.find(r => r.id === reasoning)?.name}</span><ChevronDown size={12}/></button>
+            {reasoningOpen && <div className={"reasoning-menu reasoning-panel " + (reasoning === "maximum" && chatMode !== "chat" ? "max-active" : "")}>
+              <div className="reasoning-heading">{chatMode === "code" ? "Глубина рассуждений · Code" : chatMode === "work" ? "Глубина рассуждений · Работа" : "Уровень рассуждения"}</div>
+              <div className={"reasoning-current " + (reasoning === "maximum" && chatMode !== "chat" ? "max-reasoning-label" : "")}>{reasoning === "off" ? "Выключено" : REASONING.find(r => r.id === reasoning)?.name}</div>
               <input aria-label="Уровень рассуждения" type="range" min={0} max={reasoningOptions.length - 1} step={0.01} value={reasoningPosition} style={{ "--range-progress": (reasoningPosition / (reasoningOptions.length - 1) * 100) + "%" } as React.CSSProperties} onChange={e => { const position = Number(e.target.value); setReasoningPosition(position); setReasoning(reasoningOptions[Math.round(position)]); }} onPointerUp={() => setReasoningPosition(reasoningIndex)} onKeyDown={e => { if (e.key === "ArrowRight" || e.key === "ArrowLeft") { e.preventDefault(); const index = Math.max(0, Math.min(reasoningOptions.length - 1, reasoningIndex + (e.key === "ArrowRight" ? 1 : -1))); setReasoning(reasoningOptions[index]); setReasoningPosition(index); } }}/>
-              <div className="reasoning-range-labels">{(chatMode === "work" ? ["Выкл.", "Низк.", "Средн.", "Выс.", "Очень", "Макс."] : ["Выкл.", "Низкий", "Средний", "Высокий"]).map((label, i) => <span key={label} className={reasoningIndex === i ? "selected" : ""} onClick={() => { setReasoning(reasoningOptions[i]); setReasoningPosition(i); }}>{label}</span>)}</div>
+              <div className="reasoning-range-labels">{(chatMode !== "chat" ? ["Выкл.", "Низк.", "Средн.", "Выс.", "Очень", "Макс."] : ["Выкл.", "Низкий", "Средний", "Высокий"]).map((label, i) => <span key={label} className={reasoningIndex === i ? "selected" : ""} onClick={() => { setReasoning(reasoningOptions[i]); setReasoningPosition(i); }}>{label}</span>)}</div>
             </div>}
           </div>
-          {chatMode === "work" && <span className="composer-work-label"><Code2 size={13}/><span>Работа</span></span>}
-        </div><div className="tool-right"><button className="tool-icon mic" title="Голосовой ввод" onClick={recordVoice}><AudioLines size={18}/></button>{streaming ? <button className="send-button" title="Остановить" onClick={stopGeneration}><Square size={14} fill="currentColor"/></button> : <button className="send-button" title="Отправить" disabled={(!prompt.trim() && !attachments.length) || !uid || uploading} onClick={() => askAI()}><ArrowUp size={19} strokeWidth={2.5}/></button>}</div></div></div><p className="composer-note">Общий лимит · {activeRemaining}% на 5 ч · {activeWeeklyRemaining}% на неделю{!preferences.historyEnabled ? " · Без сохранения истории" : ""} </p></div></div>
+          {chatMode !== "chat" && <span className="composer-work-label"><Code2 size={13}/><span>{chatMode === "code" ? "Code" : "Работа"}</span></span>}
+        </div><div className="tool-right"><button className="tool-icon mic" title="Голосовой ввод" onClick={recordVoice}><AudioLines size={18}/></button>{streaming ? <button className="send-button" title="Остановить" onClick={stopGeneration}><Square size={14} fill="currentColor"/></button> : <button className="send-button" title="Отправить" disabled={(!prompt.trim() && !attachments.length) || !uid || uploading} onClick={() => askAI()}><ArrowUp size={19} strokeWidth={2.5}/></button>}</div></div></div><p className="composer-note">Общий лимит · {activeRemaining}% на 5 ч · {activeWeeklyRemaining}% на неделю{chatMode === "code" ? " · Code расходует ×2" : ""}{webSearchEnabled ? " · Поиск в интернете включён" : ""}{!preferences.historyEnabled ? " · Без сохранения истории" : ""} </p></div></div>
     </main>
     {shopOpen && <div className="overlay" onClick={() => { setShopOpen(false); setCheckoutPlan(null); setShopError(""); }}><div className="shop-dialog" onClick={e => e.stopPropagation()}>
-      <div className="shop-head"><span className="shop-eyebrow"><Sparkles size={15}/> Fedya AI</span><button className="icon-button" onClick={() => { setShopOpen(false); setCheckoutPlan(null); }}><X size={20}/></button><h2>Подписка Fedya AI</h2><p>Лимиты на 5 часов и на неделю. В режиме «Работа» расходы зависят от профиля и глубины рассуждения.</p></div>
+      <div className="shop-head"><span className="shop-eyebrow"><Sparkles size={15}/> Kapani AI</span><button className="icon-button" onClick={() => { setShopOpen(false); setCheckoutPlan(null); }}><X size={20}/></button><h2>Подписка Kapani AI</h2><p>Лимиты на 5 часов и на неделю. В режиме «Работа» расходы зависят от профиля и глубины рассуждения.</p></div>
       <>
       <div className="limit-panel"><div className="limit-label"><span>Пятичасовой лимит</span><b>{usage.remainingFiveHourPercent}% осталось</b></div><div className="limit-track"><span style={{ width: usage.remainingFiveHourPercent + "%" }}/></div><div className="limit-label secondary"><span>Недельный лимит</span><b>{usage.remainingPercent}% осталось</b></div><div className="limit-track"><span style={{ width: usage.remainingPercent + "%" }}/></div><div className="limit-meta">Пятичасовой лимит обновится {usage.fiveHourResetsAt ? new Date(usage.fiveHourResetsAt).toLocaleTimeString("ru-RU", {hour:"2-digit", minute:"2-digit"}) : "скоро"} · Тариф {tier.name}{usage.expiresAt && usage.plan !== "free" ? " до " + new Date(usage.expiresAt).toLocaleDateString("ru-RU") : ""}</div></div>
       <div className="plans-grid">{(["free", "plus", "pro", "ultra", "max"] as Plan[]).map(plan => <div key={plan} className={"plan-card plan-" + plan + (usage.plan === plan ? " current" : "")}>
@@ -658,11 +712,11 @@ export default function Home() {
       </>
       <div className="shop-footer">Лимиты приблизительные. У внешнего провайдера также бывают ограничения нагрузки.</div>
     </div></div>}
-    {unlockSteps.length > 0 && <div className="overlay unlock-overlay"><div className="unlock-dialog" key={unlockIndex}><div className="unlock-aura"><Gift size={31}/></div><span className="unlock-count">{unlockIndex + 1} из {unlockSteps.length}</span><h2>{unlockSteps[unlockIndex]}</h2><p>Новые возможности уже доступны в FedyaGPT.</p><button className="pay-button" onClick={() => { if (unlockIndex >= unlockSteps.length - 1) { setUnlockSteps([]); setUnlockIndex(0); } else setUnlockIndex(unlockIndex + 1); }}>{unlockIndex === unlockSteps.length - 1 ? "Начать пользоваться" : "Продолжить"}<ChevronRight size={16}/></button></div></div>}
+    {unlockSteps.length > 0 && <div className="overlay unlock-overlay"><div className="unlock-dialog" key={unlockIndex}><div className="unlock-aura"><Gift size={31}/></div><span className="unlock-count">{unlockIndex + 1} из {unlockSteps.length}</span><h2>{unlockSteps[unlockIndex]}</h2><p>Новые возможности уже доступны в KapaniGPT.</p><button className="pay-button" onClick={() => { if (unlockIndex >= unlockSteps.length - 1) { setUnlockSteps([]); setUnlockIndex(0); } else setUnlockIndex(unlockIndex + 1); }}>{unlockIndex === unlockSteps.length - 1 ? "Начать пользоваться" : "Продолжить"}<ChevronRight size={16}/></button></div></div>}
     {searchOpen && <div className="overlay" onClick={() => setSearchOpen(false)}><div className="search-dialog" onClick={e => e.stopPropagation()}><div className="search-field"><Search size={20} /><input autoFocus placeholder="Поиск по истории чатов…" value={search} onChange={e => setSearch(e.target.value)} /><button onClick={() => setSearchOpen(false)}><X size={18} /></button></div><div className="search-results">{groupedChats.length ? groupedChats.map(c => <button key={c.id} onClick={() => { setChatId(c.id); setChatMode(c.mode); setTemporaryChatStarted(false); setReasoning("off"); setReasoningPosition(0); setSearchOpen(false); setMobileSidebar(false); }}><MessageCircle size={16} /><span>{c.title}</span><small>{niceDate(c.updatedAt)}</small></button>) : <p>Совпадений пока нет</p>}</div><div className="search-hint">Esc — закрыть</div></div></div>}
     {settingsOpen && <div className="overlay" onClick={() => setSettingsOpen(false)}>
       <div className="settings-dialog" onClick={e => e.stopPropagation()}>
-        <div className="dialog-top"><span className="dialog-icon"><Settings2 size={20}/></span><div><h2>Настройки</h2><p>FedyaGPT · {tier.name}</p></div><button onClick={() => setSettingsOpen(false)} aria-label="Закрыть"><X size={19}/></button></div>
+        <div className="dialog-top"><span className="dialog-icon"><Settings2 size={20}/></span><div><h2>Настройки</h2><p>KapaniGPT · {tier.name}</p></div><button onClick={() => setSettingsOpen(false)} aria-label="Закрыть"><X size={19}/></button></div>
         <div className="settings-main">
           <nav className="settings-tabs" aria-label="Раздел настроек">
             <button className={settingsTab === "account" ? "active" : ""} onClick={() => setSettingsTab("account")}><ShieldCheck size={16}/> Аккаунт</button>
@@ -672,11 +726,11 @@ export default function Home() {
             <button className={settingsTab === "appearance" ? "active" : ""} onClick={() => setSettingsTab("appearance")}><Settings2 size={16}/> Интерфейс</button>
           </nav>
           <div className="settings-content">
-            {settingsTab === "account" && <div className="settings-section"><h3>Аккаунт</h3><div className="settings-account-card"><span className="avatar">K</span><div><strong>{auth.currentUser?.displayName || "Пользователь"}</strong><small>{auth.currentUser?.email}</small></div></div>{usage.promoEligible && <div className="opening-offer account-offer"><div className="opening-offer-top"><Gift size={18}/><span>В честь открытия FedyaGPT</span></div><strong>Fedya AI plus на неделю бесплатно</strong><p>Забери подарок один раз. Оплата не нужна.</p><button onClick={claimOpeningPromo} disabled={claimingPromo}>{claimingPromo ? "Активируем…" : "Получить бесплатно"}<ChevronRight size={15}/></button>{promoError && <small className="opening-offer-error">{promoError}</small>}</div>}<div className="settings-row"><div><strong>Подписка</strong><small>{usage.expiresAt ? "До " + new Date(usage.expiresAt).toLocaleDateString("ru-RU") : "Бессрочная бесплатная"}</small></div><span className="settings-value">{tier.name}</span></div>{usage.promoClaimed && usage.promoStartsAt && <div className="settings-row"><div><strong>Подарочная неделя Plus</strong><small>{new Date(usage.promoStartsAt).getTime() > Date.now() ? "Начнётся " + new Date(usage.promoStartsAt).toLocaleDateString("ru-RU") : "Уже получена"}</small></div><span className="settings-value">Использована</span></div>}<button className="settings-plan-button" onClick={() => { setSettingsOpen(false); setShopOpen(true); }}><Crown size={16}/> Подписки и оплата <ChevronRight size={16}/></button><button className="settings-logout" onClick={() => { stopGeneration(); setSettingsOpen(false); signOut(auth).catch(e => setAuthError(e.message)); }}>Выйти из аккаунта</button></div>}
-            {settingsTab === "personal" && <div className="settings-section"><h3>Персонализация</h3><p className="settings-intro">FedyaGPT учтёт твои предпочтения во всех новых ответах.</p><label className="settings-field">Что ИИ стоит знать о тебе<textarea rows={4} maxLength={1500} value={preferences.about} onChange={e => setPreferences(old => ({ ...old, about: e.target.value }))} placeholder="Интересы, занятия, контекст…"/></label><label className="settings-field">Как лучше отвечать<textarea rows={4} maxLength={3000} value={preferences.instructions} onChange={e => setPreferences(old => ({ ...old, instructions: e.target.value }))} placeholder="Тон, длина ответов, любимый стиль…"/></label><label className="settings-field">Манера общения<select value={preferences.tone} onChange={e => setPreferences(old => ({ ...old, tone: e.target.value as UserPreferences["tone"] }))}><option value="balanced">Обычная</option><option value="direct">Коротко и прямо</option><option value="creative">Творческая</option><option value="rough">Дерзкая, с матами</option></select></label></div>}
-            {settingsTab === "privacy" && <div className="settings-section"><h3>Конфиденциальность</h3><div className="settings-row"><div><strong>Сохранять историю чатов</strong><small>Если выключить, новые сообщения останутся только до перезагрузки страницы. Старые чаты не удаляются.</small></div><button role="switch" aria-checked={preferences.historyEnabled} className={"settings-toggle " + (preferences.historyEnabled ? "on" : "")} onClick={() => setPreferences(old => ({ ...old, historyEnabled: !old.historyEnabled }))}><span/></button></div><div className="settings-row"><div><strong>Удалить сохранённые чаты</strong><small>Все диалоги и сообщения из Firebase. Восстановить нельзя.</small></div><button className="settings-danger" onClick={() => setConfirmDeleteAll(true)}>Удалить</button></div><div className="privacy-note"><ShieldCheck size={17}/><p>Тексты, файлы и прикреплённые изображения передаются внешнему ИИ-провайдеру для обработки. Бесплатный провайдер может сохранять данные для улучшения своих моделей. Не прикрепляй конфиденциальные документы, личные фотографии других людей и пароли. Выключение истории отключает хранение в FedyaGPT, но не обработку у провайдера.</p></div></div>}
-            {settingsTab === "limits" && <div className="settings-section"><h3>Общие лимиты</h3><p className="settings-intro">Один запас на «Чат» и «Работу». Для Ultra и Max чат безлимитный. Работа тратит лимит в зависимости от профиля и глубины рассуждения.</p><div className="quota-card"><div className="quota-heading"><Zap size={16}/><strong>Общий лимит · {tier.name}</strong></div><div className="quota-line"><span>На 5 часов</span><b>{usage.remainingFiveHourPercent}% осталось</b></div><div className="limit-track"><span style={{ width: usage.remainingFiveHourPercent + "%" }}/></div><small>Всего {usage.fiveHourBudget} единиц</small><div className="quota-line"><span>На неделю</span><b>{usage.remainingPercent}% осталось</b></div><div className="limit-track"><span style={{ width: usage.remainingPercent + "%" }}/></div><small>Всего {usage.weeklyBudget} единиц</small></div><p className="settings-intro">Пятичасовой лимит обновится {usage.fiveHourResetsAt ? new Date(usage.fiveHourResetsAt).toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" }) : "скоро"}. У ИИ-провайдера есть собственные ограничения нагрузки.</p><button className="settings-plan-button" onClick={() => { setSettingsOpen(false); setShopOpen(true); }}><Crown size={16}/> Сменить тариф <ChevronRight size={16}/></button></div>}
-            {settingsTab === "appearance" && <div className="settings-section"><h3>Интерфейс</h3><div className="settings-row"><div><strong>Компактный режим</strong><small>Меньше отступов и декоративных элементов.</small></div><button role="switch" aria-checked={compact} className={"settings-toggle " + (compact ? "on" : "")} onClick={() => setCompact(!compact)}><span/></button></div><div className="settings-row"><div><strong>Тема</strong><small>Можно переключать и кнопкой вверху.</small></div><select aria-label="Тема" value={theme} onChange={e => setTheme(e.target.value as "dark" | "light")}><option value="dark">Тёмная</option><option value="light">Светлая</option></select></div></div>}
+            {settingsTab === "account" && <div className="settings-section"><h3>Аккаунт</h3><div className="settings-account-card"><span className="avatar">K</span><div><strong>{auth.currentUser?.displayName || "Пользователь"}</strong><small>{auth.currentUser?.email}</small></div></div>{usage.promoEligible && <div className="opening-offer account-offer"><div className="opening-offer-top"><Gift size={18}/><span>В честь открытия KapaniGPT</span></div><strong>Kapani AI plus на неделю бесплатно</strong><p>Забери подарок один раз. Оплата не нужна.</p><button onClick={claimOpeningPromo} disabled={claimingPromo}>{claimingPromo ? "Активируем…" : "Получить бесплатно"}<ChevronRight size={15}/></button>{promoError && <small className="opening-offer-error">{promoError}</small>}</div>}<div className="settings-row"><div><strong>Подписка</strong><small>{usage.expiresAt ? "До " + new Date(usage.expiresAt).toLocaleDateString("ru-RU") : "Бессрочная бесплатная"}</small></div><span className="settings-value">{tier.name}</span></div>{usage.promoClaimed && usage.promoStartsAt && <div className="settings-row"><div><strong>Подарочная неделя Plus</strong><small>{new Date(usage.promoStartsAt).getTime() > Date.now() ? "Начнётся " + new Date(usage.promoStartsAt).toLocaleDateString("ru-RU") : "Уже получена"}</small></div><span className="settings-value">Использована</span></div>}<button className="settings-plan-button" onClick={() => { setSettingsOpen(false); setShopOpen(true); }}><Crown size={16}/> Подписки и оплата <ChevronRight size={16}/></button><button className="settings-logout" onClick={() => { stopGeneration(); setSettingsOpen(false); signOut(auth).catch(e => setAuthError(e.message)); }}>Выйти из аккаунта</button></div>}
+            {settingsTab === "personal" && <div className="settings-section"><h3>Персонализация</h3><p className="settings-intro">KapaniGPT учтёт твои предпочтения во всех новых ответах.</p><label className="settings-field">Что ИИ стоит знать о тебе<textarea rows={4} maxLength={1500} value={preferences.about} onChange={e => setPreferences(old => ({ ...old, about: e.target.value }))} placeholder="Интересы, занятия, контекст…"/></label><label className="settings-field">Как лучше отвечать<textarea rows={4} maxLength={3000} value={preferences.instructions} onChange={e => setPreferences(old => ({ ...old, instructions: e.target.value }))} placeholder="Тон, длина ответов, любимый стиль…"/></label><label className="settings-field">Манера общения<select value={preferences.tone} onChange={e => setPreferences(old => ({ ...old, tone: e.target.value as UserPreferences["tone"] }))}><option value="balanced">Обычная</option><option value="direct">Коротко и прямо</option><option value="creative">Творческая</option><option value="rough">Дерзкая, с матами</option></select></label></div>}
+            {settingsTab === "privacy" && <div className="settings-section"><h3>Конфиденциальность</h3><div className="settings-row"><div><strong>Сохранять историю чатов</strong><small>Если выключить, новые сообщения останутся только до перезагрузки страницы. Старые чаты не удаляются.</small></div><button role="switch" aria-checked={preferences.historyEnabled} className={"settings-toggle " + (preferences.historyEnabled ? "on" : "")} onClick={() => setPreferences(old => ({ ...old, historyEnabled: !old.historyEnabled }))}><span/></button></div><div className="settings-row"><div><strong>Удалить сохранённые чаты</strong><small>Все диалоги и сообщения из Firebase. Восстановить нельзя.</small></div><button className="settings-danger" onClick={() => setConfirmDeleteAll(true)}>Удалить</button></div><div className="privacy-note"><ShieldCheck size={17}/><p>Тексты, файлы и прикреплённые изображения передаются внешнему ИИ-провайдеру для обработки. Бесплатный провайдер может сохранять данные для улучшения своих моделей. Не прикрепляй конфиденциальные документы, личные фотографии других людей и пароли. Выключение истории отключает хранение в KapaniGPT, но не обработку у провайдера.</p></div></div>}
+            {settingsTab === "limits" && <div className="settings-section"><h3>Общие лимиты</h3><p className="settings-intro">Один запас на «Чат», «Работу» и Code. Code расходует вдвое больше лимита. На Max обычный чат безлимитный.</p><div className="quota-card"><div className="quota-heading"><Zap size={16}/><strong>Общий лимит · {tier.name}</strong></div><div className="quota-line"><span>На 5 часов</span><b>{usage.remainingFiveHourPercent}% осталось</b></div><div className="limit-track"><span style={{ width: usage.remainingFiveHourPercent + "%" }}/></div><small>Всего {usage.fiveHourBudget} единиц</small><div className="quota-line"><span>На неделю</span><b>{usage.remainingPercent}% осталось</b></div><div className="limit-track"><span style={{ width: usage.remainingPercent + "%" }}/></div><small>Всего {usage.weeklyBudget} единиц</small></div><p className="settings-intro">Пятичасовой лимит обновится {usage.fiveHourResetsAt ? new Date(usage.fiveHourResetsAt).toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" }) : "скоро"}. У ИИ-провайдера есть собственные ограничения нагрузки.</p><button className="settings-plan-button" onClick={() => { setSettingsOpen(false); setShopOpen(true); }}><Crown size={16}/> Сменить тариф <ChevronRight size={16}/></button></div>}
+            {settingsTab === "appearance" && <div className="settings-section"><h3>Интерфейс</h3><div className="settings-row"><div><strong>Компактный режим</strong><small>Меньше отступов и декоративных элементов.</small></div><button role="switch" aria-checked={compact} className={"settings-toggle " + (compact ? "on" : "")} onClick={() => setCompact(!compact)}><span/></button></div><div className="settings-row"><div><strong>Тема</strong><small>Можно переключить здесь, в настройках.</small></div><select aria-label="Тема" value={theme} onChange={e => setTheme(e.target.value as "dark" | "light")}><option value="dark">Тёмная</option><option value="light">Светлая</option></select></div></div>}
           </div>
         </div>
         <div className="dialog-footer">{preferencesMessage && <span className="settings-feedback">{preferencesMessage}</span>}{(settingsTab === "personal" || settingsTab === "privacy") && <button className="primary-button" onClick={persistPreferences} disabled={preferencesSaving}>{preferencesSaving ? "Сохраняю…" : "Сохранить"}<Check size={16}/></button>}</div>
