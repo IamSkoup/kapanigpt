@@ -3,16 +3,16 @@ export const SUPABASE_URL = "https://npivvwwkdnbeqmjcwrke.supabase.co";
 export const SUPABASE_PUBLIC_KEY = "sb_publishable_1JhKuvlyy43Zehyr4Z-JZg_AIfMiAts";
 
 export type Plan = "free" | "plus" | "pro" | "ultra" | "max" | "prime";
-export type ChatMode = "chat" | "work";
+export type ChatMode = "chat" | "work" | "code";
 export type Entitlements = { plan: Plan; balance: number | null; nickname: string | null; expiresAt: string | null };
 export const PLANS: Record<Plan, { name: string; price: number; imageLimit: number; fiveHourBudget: number; weeklyBudget: number; unlock: number }> = {
   free: { name: "Бесплатно", price: 0, imageLimit: 1, fiveHourBudget: 35, weeklyBudget: 175, unlock: 0 },
-  plus: { name: "Fedya AI plus", price: 19, imageLimit: 5, fiveHourBudget: 100, weeklyBudget: 560, unlock: 0 },
-  pro: { name: "Fedya AI pro", price: 49, imageLimit: 10, fiveHourBudget: 120, weeklyBudget: 1050, unlock: 2 },
-  ultra: { name: "Fedya AI ultra", price: 79, imageLimit: 15, fiveHourBudget: 420, weeklyBudget: 2940, unlock: 2 },
-  max: { name: "Fedya AI max", price: 99, imageLimit: 40, fiveHourBudget: 1080, weeklyBudget: 7560, unlock: 2 },
+  plus: { name: "Kapani AI plus", price: 499, imageLimit: 5, fiveHourBudget: 100, weeklyBudget: 560, unlock: 0 },
+  pro: { name: "Kapani AI pro", price: 1299, imageLimit: 15, fiveHourBudget: 420, weeklyBudget: 2940, unlock: 2 },
+  ultra: { name: "Kapani AI pro", price: 1299, imageLimit: 15, fiveHourBudget: 420, weeklyBudget: 2940, unlock: 2 },
+  max: { name: "Kapani AI max", price: 2999, imageLimit: 40, fiveHourBudget: 1080, weeklyBudget: 7560, unlock: 2 },
   // Previously paid Prime subscriptions retain their access until expiration.
-  prime: { name: "Fedya AI max", price: 99, imageLimit: 40, fiveHourBudget: 1080, weeklyBudget: 7560, unlock: 2 },
+  prime: { name: "Kapani AI max", price: 2999, imageLimit: 40, fiveHourBudget: 1080, weeklyBudget: 7560, unlock: 2 },
 };
 export const MODEL_CHOICES = [
   { id: "serval-1", name: "serval 1", detail: "Самая быстрая · простые задачи", tier: 0 },
