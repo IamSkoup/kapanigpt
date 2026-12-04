@@ -14,9 +14,7 @@ export async function GET(request: Request) {
   try {
     const userId = await getFirebaseUserId(request);
     const result = await settleCheckout(userId);
-    return Response.json({ ...result, configured: !!(process.env.YOOKASSA_SHOP_ID &&
-      process.env.YOOKASSA_SECRET_KEY && process.env.FEDYA_SITE_URL) },
-    { headers: { "Cache-Control": "no-store" } });
+    return Response.json(result, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
     return Response.json({ error: error instanceof Error ? error.message : "Не удалось проверить старый платёж." },
       { status: 400, headers: { "Cache-Control": "no-store" } });
