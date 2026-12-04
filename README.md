@@ -2,7 +2,7 @@
 
 FedyaGPT — русскоязычный ИИ-чат с Firebase-входом, историей, настройками ответов, текстовыми файлами, изображениями для анализа и серверным учётом лимитов.
 
-Основной целевой хостинг — Cloudflare Workers (Vinext + Vite), PostgreSQL через Hyperdrive. Публикация ещё не выполнена; адрес будет известен после выбора аккаунта. Полный порядок переноса, переменные, лимиты и приёмка: [docs/CLOUDFLARE.md](docs/CLOUDFLARE.md).
+Основной целевой хостинг — Cloudflare Workers (Vinext + Vite), PostgreSQL через Hyperdrive. Рабочий адрес: https://kapanigpt.kapani.workers.dev. Полный порядок переноса, переменные, лимиты и приёмка: [docs/CLOUDFLARE.md](docs/CLOUDFLARE.md).
 
 ## Запуск
 

@@ -1,3 +1,5 @@
+> Обновление 04.12.2026: приложение опубликовано по разрешению владельца: https://kapanigpt.kapani.workers.dev. Старые данные не переносились. Подключены Hyperdrive с отключённым кэшем и TLS verify-full, отдельная схема fedya_cloudflare в существующем Supabase Free. На опубликованном Worker проверены Firebase signup/password login, PostgreSQL usage/preferences/promo, настоящий текстовый и vision-ответ Kilo, Firestore запись/чтение. Тестовый аккаунт и записи удалены. ЮKassa/Brave secrets отсутствуют, автодеплой GitHub ещё не включён. Разделы ниже отражают первоначальный план переноса и исторические локальные проверки.
+
 # Перенос FedyaGPT на Cloudflare Workers
 
 Статус: ветка migration/cloudflare-workers; публикация и перенос данных НЕ выполнены.

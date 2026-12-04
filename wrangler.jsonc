@@ -7,9 +7,8 @@
   "workers_dev": true,
   "assets": { "directory": "./dist/client", "binding": "ASSETS" },
   "observability": { "enabled": true },
-  // Add HYPERDRIVE after creating a config with query caching DISABLED.
-  // "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "YOUR_REAL_ID" }],
-  // Set FEDYA_SITE_URL to the actual HTTPS origin before enabling payments.
-  "vars": { "YOOKASSA_MODE": "live" }
+  "account_id": "29f897abf7d5adb6fb18d2f81d887676",
+  "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "8405e0eb18284df5900eb322f01351e6" }],
+  "vars": { "YOOKASSA_MODE": "live", "FEDYA_SITE_URL": "https://kapanigpt.kapani.workers.dev" }
 }
 
