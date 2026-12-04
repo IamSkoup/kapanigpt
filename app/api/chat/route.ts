@@ -174,9 +174,9 @@ export async function POST(request: NextRequest) {
       }
     }
     if (!answer) throw new Error("Модель не вернула ответ. Лимит не списан.");
-    const reasonMatch = reasoning !== "off" ? answer.match(/<kapani_reason>([\s\S]{1,2400}?)<\/fedya_reason>/i) : null;
+    const reasonMatch = reasoning !== "off" ? answer.match(/<kapani_reason>([\s\S]{1,2400}?)<\/kapani_reason>/i) : null;
     const reasoningSummary = reasonMatch?.[1]?.trim().slice(0, 1800) || "";
-    const cleanAnswer = answer.replace(/<kapani_reason>[\s\S]*?<\/fedya_reason>/gi, "").trim();
+    const cleanAnswer = answer.replace(/<kapani_reason>[\s\S]*?<\/kapani_reason>/gi, "").trim();
     const generated = extractGeneratedFiles(cleanAnswer);
     if (account.plan === "free") {
       if (generated.files.length && generated.text === "Готово, файлы прикреплены ниже.")
