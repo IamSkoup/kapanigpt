@@ -12,7 +12,7 @@ test("web lookup is automatic or explicitly enabled from the composer", () => {
   assert.match(route, /const autoWebQuestion =/);
   assert.match(route, /payload\.webSearch === true/);
   assert.match(route, /const privateQuestion =/);
-  assert.match(route, /isWebQuestion \? await searchWeb\(question, AbortSignal\.any/);
+  assert.match(route, /isWebQuestion \? searchWeb\(question, AbortSignal\.any/);
   assert.doesNotMatch(route, /decideWebSearch\(/);
   assert.match(web, /process\.env\.BRAVE_SEARCH_API_KEY/);
   assert.match(web, /safesearch","strict"/);
