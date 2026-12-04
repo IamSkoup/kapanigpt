@@ -52,7 +52,7 @@ export async function POST(request: Request) {
     }
 
     const bank = await verifiedKapaniBank(data.access_token);
-    return Response.json({ nickname: bank.nickname, balance: bank.balance,
+    return Response.json({ nickname: bank.nickname, balance: bank.balance, plan: bank.plan, expiresAt: bank.expiresAt,
       accessToken: data.access_token, expiresIn: data.expires_in || 3600 },
       { headers: noStore });
   } catch (error) {
