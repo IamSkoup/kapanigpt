@@ -21,7 +21,7 @@ async function verifyFirebase(jwt: string): Promise<string> {
   if (header.alg !== "RS256" || claims.aud !== "kapanigpt" || claims.iss !== "https://securetoken.google.com/kapanigpt" ||
       !claims.sub || claims.exp <= now || claims.iat > now + 60) throw new Error("Сессия Firebase истекла.");
   if (!claims.firebase?.sign_in_provider || claims.firebase.sign_in_provider === "anonymous")
-    throw new Error("Для FedyaGPT нужна регистрация или вход в аккаунт.");
+    throw new Error("Для KapaniGPT нужна регистрация или вход в аккаунт.");
   const res = await fetch("https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com", { next: { revalidate: 3600 } });
   if (!res.ok) throw new Error("Не удалось подтвердить сессию Firebase.");
   const body = await res.json() as { keys?: Array<JsonWebKey & { kid?: string }> };
@@ -37,7 +37,7 @@ async function verifyFirebase(jwt: string): Promise<string> {
 
 export async function getFirebaseUserId(request: Request): Promise<string> {
   const token = request.headers.get("x-firebase-token");
-  if (!token) throw new Error("Войди в аккаунт FedyaGPT, чтобы продолжить.");
+  if (!token) throw new Error("Войди в аккаунт KapaniGPT, чтобы продолжить.");
   return verifyFirebase(token);
 }
 
@@ -93,14 +93,15 @@ export function estimateCost(model: string, reasoning: Reasoning, plan: Plan, mo
   if (mode === "chat") return ({ off: 1, light: 2, medium: 3, high: plan === "free" ? 4 : 5, "very-high": 5, maximum: 5 })[reasoning];
   const base = tier === 2 ? 12 : tier === 1 ? 7 : 3;
   const factor: Record<Reasoning, number> = { off: 1, light: 1.3, medium: 1.8, high: 2.5, "very-high": 3.5, maximum: 5 };
-  return Math.ceil(base * factor[reasoning]);
+  const workCost = Math.ceil(base * factor[reasoning]);
+  return mode === "code" ? Math.ceil(workCost * 2) : workCost;
 }
 
 export function enforceModel(plan: Plan, model: string, reasoning: Reasoning, mode: ChatMode = "chat") {
   const requiredTier = MODEL_CHOICES.find(m => m.id === model)?.tier;
-  if (requiredTier === undefined) throw new Error("Неизвестная модель FedyaGPT.");
-  if (mode === "work") {
-    if (plan === "free" || plan === "plus") throw new Error("Режим «Работа» доступен с Fedya AI pro.");
+  if (requiredTier === undefined) throw new Error("Неизвестная модель KapaniGPT.");
+  if (mode !== "chat") {
+    if (plan === "free" || plan === "plus") throw new Error(mode === "code" ? "Режим Code доступен с Kapani AI pro." : "Режим «Работа» доступен с Kapani AI pro.");
     if (!["off", "light", "medium", "high", "very-high", "maximum"].includes(reasoning)) throw new Error("Неизвестный режим рассуждения.");
   } else {
     if (model !== "serval-1") throw new Error("Выбор модели доступен только в режиме «Работа».");
