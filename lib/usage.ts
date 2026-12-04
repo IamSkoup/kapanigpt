@@ -1,39 +1,11 @@
+import { verifyFirebase } from "./firebase-token";
 import { getDb } from "@/db";
 import { openingPromoClaims, subscriptions, usage, tokenWallets } from "@/db/schema";
 import { and, eq, sql } from "drizzle-orm";
 import { MODEL_CHOICES, PLANS, type ChatMode, type Plan, type Reasoning } from "@/lib/kapani";
 
-type FirebaseClaims = { aud: string; iss: string; sub: string; exp: number; iat: number; firebase?: { sign_in_provider?: string } };
 type Account = { userId: string; plan: Plan; nickname: string | null; balance: number | null; expiresAt: string | null;
   promoClaimed: boolean; promoStartsAt: string | null; promoExpiresAt: string | null };
-
-function decodeJwt(part: string) {
-  const value = part.replace(/-/g, "+").replace(/_/g, "/");
-  return JSON.parse(atob(value.padEnd(Math.ceil(value.length / 4) * 4, "=")));
-}
-
-async function verifyFirebase(jwt: string): Promise<string> {
-  const parts = jwt.split(".");
-  if (parts.length !== 3) throw new Error("Требуется авторизация Firebase.");
-  const header = decodeJwt(parts[0]);
-  const claims = decodeJwt(parts[1]) as FirebaseClaims;
-  const now = Date.now() / 1000;
-  if (header.alg !== "RS256" || claims.aud !== "kapanigpt" || claims.iss !== "https://securetoken.google.com/kapanigpt" ||
-      !claims.sub || claims.exp <= now || claims.iat > now + 60) throw new Error("Сессия Firebase истекла.");
-  if (!claims.firebase?.sign_in_provider || claims.firebase.sign_in_provider === "anonymous")
-    throw new Error("Для FedyaGPT нужна регистрация или вход в аккаунт.");
-  const res = await fetch("https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com", { next: { revalidate: 3600 } });
-  if (!res.ok) throw new Error("Не удалось подтвердить сессию Firebase.");
-  const body = await res.json() as { keys?: Array<JsonWebKey & { kid?: string }> };
-  const publicKey = body.keys?.find(x => x.kid === header.kid);
-  if (!publicKey) throw new Error("Неизвестный ключ авторизации Firebase.");
-  const key = await crypto.subtle.importKey("jwk", publicKey, { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, false, ["verify"]);
-  const verified = await crypto.subtle.verify("RSASSA-PKCS1-v1_5", key,
-    Uint8Array.from(atob(parts[2].replace(/-/g, "+").replace(/_/g, "/").padEnd(Math.ceil(parts[2].length / 4) * 4, "=")), c => c.charCodeAt(0)),
-    new TextEncoder().encode(parts[0] + "." + parts[1]));
-  if (!verified) throw new Error("Неподлинная сессия Firebase.");
-  return "fb:" + claims.sub;
-}
 
 export async function getFirebaseUserId(request: Request): Promise<string> {
   const token = request.headers.get("x-firebase-token");

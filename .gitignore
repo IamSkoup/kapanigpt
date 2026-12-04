@@ -49,3 +49,5 @@ yarn-error.log*
 /**/KAPANIGPT_MASTER_PROMPT*.md
 /*private*restore*.sql
 /**/*private*restore*.sql
+
+!.dev.vars.example

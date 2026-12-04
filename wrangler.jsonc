@@ -1,0 +1,15 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "kapanigpt",
+  "main": "worker/index.ts",
+  "compatibility_date": "2026-05-15",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": true,
+  "assets": { "directory": "./dist/client", "binding": "ASSETS" },
+  "observability": { "enabled": true },
+  // Add HYPERDRIVE after creating a config with query caching DISABLED.
+  // "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "YOUR_REAL_ID" }],
+  // Set FEDYA_SITE_URL to the actual HTTPS origin before enabling payments.
+  "vars": { "YOOKASSA_MODE": "live" }
+}
+

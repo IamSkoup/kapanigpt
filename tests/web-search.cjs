@@ -10,7 +10,7 @@ const page = load("app/page.tsx");
 
 test("server-side web lookup is automatic without a second model request", () => {
   assert.match(route, /const isWebQuestion =/);
-  assert.match(route, /isWebQuestion \? searchWeb\(question, signal\)/);
+  assert.match(route, /isWebQuestion \? searchWeb\(question, AbortSignal\.any\(\[signal, AbortSignal\.timeout\(5000\)\]\)\)/);
   assert.doesNotMatch(route, /decideWebSearch\(/);
   assert.match(web, /process\.env\.BRAVE_SEARCH_API_KEY/);
   assert.match(web, /safesearch","strict"/);

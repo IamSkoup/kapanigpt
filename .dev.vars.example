@@ -1,0 +1,8 @@
+# Copy to .dev.vars (ignored). Local/test credentials only.
+DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:5432/kapanigpt
+FEDYA_SITE_URL=https://kapanigpt.YOUR_SUBDOMAIN.workers.dev
+YOOKASSA_MODE=test
+# YOOKASSA_SHOP_ID=
+# YOOKASSA_SECRET_KEY=
+# BRAVE_SEARCH_API_KEY=
+# KILO_API_KEY=

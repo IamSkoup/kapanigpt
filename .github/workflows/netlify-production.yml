@@ -1,8 +1,6 @@
 name: Deploy FedyaGPT to Netlify
 
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -14,6 +12,7 @@ concurrency:
 
 jobs:
   production:
+    if: ${{ vars.ENABLE_LEGACY_NETLIFY_DEPLOY == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:

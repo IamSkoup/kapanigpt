@@ -13,7 +13,7 @@ if (!/\.(md|txt)$/i.test(path)) throw new Error("Поддерживаются т
 const text = (await readFile(resolve(path), "utf8")).trim();
 if (text.length < 100 || text.length > 180000) throw new Error("Неверный размер базы знаний (100–180000 символов).");
 const connectionString = process.env.DATABASE_URL?.trim();
-if (!connectionString) throw new Error("Нужен DATABASE_URL от приватного PostgreSQL на Netlify. Не записывай его в файлы Git.");
+if (!connectionString) throw new Error("Нужен DATABASE_URL от приватного внешнего PostgreSQL. Не записывай его в файлы Git.");
 const client = new pg.Client({ connectionString, connectionTimeoutMillis: 15000 });
 try {
   await client.connect();

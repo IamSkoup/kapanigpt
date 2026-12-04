@@ -10,7 +10,7 @@ export async function GET() {
     return Response.json(cached, { status: cached.online ? 200 : 503, headers: { "Cache-Control": "no-store" } });
 
   const textResult = await fetch("https://ai-gateway.kilo.ai/api/v1/chat/completions", {
-    method: "POST", headers: { "Content-Type": "application/json" },
+    method: "POST", headers: { "Content-Type": "application/json", ...(process.env.KILO_API_KEY ? { Authorization: `Bearer ${process.env.KILO_API_KEY}` } : {}) },
     body: JSON.stringify({ model: "kilo-auto/free", messages: [{ role: "user", content: "What is 2+2? Reply only number." }], max_tokens: 384 }),
     signal: AbortSignal.timeout(25000), cache: "no-store",
   }).catch(() => null);

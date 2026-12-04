@@ -133,7 +133,7 @@ export async function POST(request: NextRequest) {
       try {
         const response = await fetch(CHAT_ENDPOINT, {
           method: "POST",
-          headers: { "Content-Type": "application/json", "Accept": "application/json" },
+          headers: { "Content-Type": "application/json", "Accept": "application/json", ...(process.env.KILO_API_KEY ? { Authorization: `Bearer ${process.env.KILO_API_KEY}` } : {}) },
           body: requestBody, cache: "no-store", signal: attemptSignal,
         });
         if ([502, 503, 504].includes(response.status) && attempt === 0 && !signal.aborted && !gatewayDeadline.aborted) {
@@ -181,7 +181,7 @@ export async function POST(request: NextRequest) {
     if (signal.aborted) throw new Error("Запрос отменён.");
 
     // Charge only after a valid answer exists, never before an upstream request.
-    // If Netlify or Kilo fails while generating, no debit needs to be refunded.
+    // If the Worker or Kilo fails while generating, no debit needs to be refunded.
     if (!(mode === "chat" && ["ultra", "max", "prime"].includes(account.plan)))
       await spendUsage(account, "text", cost);
     return { choices: [{ message: { role: "assistant", content: generated.text,
@@ -189,8 +189,7 @@ export async function POST(request: NextRequest) {
       elapsedMs: Date.now() - startedAt, sources } }] };
   }
 
-  // Flush response headers immediately: Netlify can return a platform 502
-  // if an upstream model takes too long to produce the initial response.
+  // Flush response headers and keep the connection alive during inference.
   // JSON whitespace is valid, so existing clients can still use response.json().
   const stream = new ReadableStream<Uint8Array>({
     start(controller) {

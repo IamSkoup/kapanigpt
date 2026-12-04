@@ -40,7 +40,7 @@ export async function settleCheckout(userId: string) {
   const payment = await yooRequest("/" + encodeURIComponent(order.paymentId));
   if (payment.id !== order.paymentId || payment.metadata?.order_id !== order.orderId ||
       payment.metadata?.user_id !== userId || payment.metadata?.plan !== order.plan ||
-      payment.amount?.currency !== "RUB" || payment.amount.value !== PLANS[order.plan as Plan]?.price.toFixed(2) || payment.test)
+      payment.amount?.currency !== "RUB" || payment.amount.value !== PLANS[order.plan as Plan]?.price.toFixed(2) || (payment.test === true) !== (process.env.YOOKASSA_MODE === "test"))
     throw new Error("Не удалось сверить платёж. Подписка не активирована.");
   if (payment.status === "canceled") {
     await db.update(yooCheckouts).set({ status: "canceled" }).where(eq(yooCheckouts.userId, userId));

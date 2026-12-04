@@ -27,7 +27,11 @@
         "./*"
       ]
     },
-    "types": ["node"]
+    "types": [
+      "node",
+      "@cloudflare/workers-types",
+      "vite/client"
+    ]
   },
   "include": [
     "next-env.d.ts",
@@ -45,7 +49,6 @@
     ".wrangler",
     ".sites-runtime",
     "outputs",
-    "work",
-    "worker"
+    "work"
   ]
 }
