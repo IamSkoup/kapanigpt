@@ -50,7 +50,7 @@ async function bingRss(q: string, signal?: AbortSignal): Promise<WebSource[]> {
 }
 export async function searchWeb(q:string, signal?:AbortSignal):Promise<WebSource[]> {
   q=q.trim().slice(0,180);
-  if(!q || /@|(?:\+?\d[\d\s()\-]{8,}\d)/.test(q))return [];
+  if(!q || /@|(?:\+?\d[\d\s()\-]{8,}\d)|(парол|токен|секрет|private key)/i.test(q))return [];
   const key=process.env.BRAVE_SEARCH_API_KEY?.trim();
   if(key)try{const result=await brave(q,key,signal);if(result.length)return result;}catch(e){if(signal?.aborted)throw e;}
   try{return await bingRss(q,signal);}catch(e){if(signal?.aborted)throw e;return [];}
