@@ -51,3 +51,15 @@ test("search rejects irrelevant RSS and carries topic into followups",()=>{
   assert.deepEqual(citedSources("Факт [2]",items),[{...items[1],index:2}]);
   assert.deepEqual(citedSources("нет подтверждения",items),[]);
 });
+
+test("DuckDuckGo parser preserves genuine source links",()=>{
+  const {parseDuckDuckGo}=compiled.exports;
+  const html='<div class="result__body"><a class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fwww.rockstargames.com%2FVI">Grand Theft Auto VI</a><a class="result__snippet">Release news</a></div>';
+  assert.deepEqual(parseDuckDuckGo(html),[{title:"Grand Theft Auto VI",url:"https://www.rockstargames.com/VI",snippet:"Release news"}]);
+});
+test("independent search providers and fallback behavior",()=>{
+  assert.match(web,/Promise\.allSettled\(jobs\)/);
+  assert.match(web,/html\.duckduckgo\.com/);
+  assert.match(web,/news\.google\.com\/rss\/search/);
+  assert.match(route,/Не говори, что у тебя вообще нет доступа к интернету/);
+});

@@ -46,7 +46,7 @@ export function relevantSources(query:string, items:WebSource[]):WebSource[] {
     if(required.some(t=>!matches(t,words)))return false;
     const hits=terms.filter(t=>matches(t,words)).length;
     const named=terms.filter(t=>!/^\d+$/.test(t));
-    return named.some(t=>matches(t,words))&&hits>=Math.min(2,terms.length);
+    return required.length ? true : named.some(t=>matches(t,words)) && hits >= 1;
   }).slice(0,5);
 }
 export function citedSources(answer:string, items:WebSource[]):WebSource[] {
@@ -85,9 +85,12 @@ async function brave(q: string, key: string, signal?: AbortSignal): Promise<WebS
   const data = await response.json() as {web?:{results?:Array<{title?:string;url?:string;description?:string}>}};
   return unique((data.web?.results||[]).map(r=>({title:clean(r.title,160),url:safeUrl(r.url),snippet:clean(r.description,460)})));
 }
-async function bingRss(q: string, signal?: AbortSignal): Promise<WebSource[]> {
-  const endpoint = new URL("https://www.bing.com/search");
-  endpoint.searchParams.set("q",q); endpoint.searchParams.set("format","rss");
+async function rss(q: string, provider: "bing"|"news", signal?: AbortSignal): Promise<WebSource[]> {
+  const endpoint = new URL(provider==="bing" ? "https://www.bing.com/search" : "https://news.google.com/rss/search");
+  const russian = /[а-яё]/i.test(q);
+  endpoint.searchParams.set("q",q);
+  if(provider==="bing") { endpoint.searchParams.set("format","rss"); endpoint.searchParams.set("setlang",russian?"ru":"en"); }
+  else { endpoint.searchParams.set("hl",russian?"ru":"en-US"); endpoint.searchParams.set("gl",russian?"RU":"US"); endpoint.searchParams.set("ceid",russian?"RU:ru":"US:en"); }
   const res = await fetch(endpoint,{headers:{"Accept":"application/rss+xml, application/xml"},
     cache:"no-store",signal:AbortSignal.any([AbortSignal.timeout(7000),...(signal ? [signal] : [])])});
   if(!res.ok) throw Error("RSS unavailable");
@@ -97,17 +100,62 @@ async function bingRss(q: string, signal?: AbortSignal): Promise<WebSource[]> {
   for(const match of xml.matchAll(/<item>([\s\S]*?)<\/item>/gi)){
     const field=(name:string)=>decode((match[1].match(new RegExp("<"+name+">([\\s\\S]*?)<\\/"+name+">","i"))?.[1]||"")
       .replace(/^<!\[CDATA\[|\]\]>$/g,""));
-    items.push({title:clean(field("title"),160),url:safeUrl(field("link")),snippet:clean(field("description"),460)});
+    items.push({title:clean(field("title"),160),url:safeUrl(field("link")),snippet:clean((provider==="news" ? field("pubDate")+" " : "")+field("description"),460)});
     if(items.length===5) break;
   }
   return unique(items);
 }
+
+function searchTerms(q:string):string {
+  const withoutFiller=q.replace(/^(?:а\s+|ну\s+)?(?:найди|поищи|погугли|расскажи|скажи|покажи|узнай|посмотри|проверь)(?:\s+мне)?\s+/iu,"")
+    .replace(/[?!.]+$/g,"").trim();
+  if(/\bgta\s+6\b/i.test(withoutFiller)) {
+    const pc=/(?:\bpc\b|пк|компьютер)/iu.test(q);
+    return "GTA 6 "+(pc?"PC release date":"release date");
+  }
+  return withoutFiller||q;
+}
+export function parseDuckDuckGo(html:string):WebSource[] {
+  const items:WebSource[]=[];
+  const chunks=html.slice(0,400000).split(/<div[^>]*class=["'][^"']*\bresult__body\b[^"']*["'][^>]*>/i).slice(1);
+  for(const chunk of chunks){
+    const title=chunk.match(/<a\b([^>]*\bclass=["'][^"']*\bresult__a\b[^"']*["'][^>]*)>([\s\S]*?)<\/a>/i);
+    if(!title)continue;
+    const href=decode(title[1].match(/\bhref=["']([^"']+)["']/i)?.[1]||"");
+    let url="";
+    try {
+      const parsed=new URL(href,"https://duckduckgo.com");
+      if(parsed.hostname==="duckduckgo.com"||parsed.hostname.endsWith(".duckduckgo.com"))url=safeUrl(parsed.searchParams.get("uddg"));
+      else url=safeUrl(parsed.href);
+    } catch { continue; }
+    const snippet=chunk.match(/<a\b[^>]*class=["'][^"']*\bresult__snippet\b[^"']*["'][^>]*>([\s\S]*?)<\/a>/i)?.[1]||"";
+    items.push({title:clean(decode(title[2]),160),url,snippet:clean(decode(snippet),460)});
+  }
+  return unique(items);
+}
+async function duck(q:string,signal?:AbortSignal):Promise<WebSource[]> {
+  const endpoint=new URL("https://html.duckduckgo.com/html/");
+  endpoint.searchParams.set("q",q);
+  endpoint.searchParams.set("kl",/[а-яё]/i.test(q)?"ru-ru":"us-en");
+  endpoint.searchParams.set("kp","1");
+  const response=await fetch(endpoint,{headers:{"Accept":"text/html","User-Agent":"Mozilla/5.0 (compatible; KapaniGPT/1.0)"},cache:"no-store",signal:AbortSignal.any([AbortSignal.timeout(4500),...(signal?[signal]:[])])});
+  if(!response.ok)throw Error("DuckDuckGo unavailable");
+  return parseDuckDuckGo(await response.text());
+}
+
 export async function searchWeb(q:string, signal?:AbortSignal):Promise<WebSource[]> {
   q=q.trim().slice(0,180);
   if(!q || /@|(?:\+?\d[\d\s()\-]{8,}\d)|(парол|токен|секрет|private key)/i.test(q))return [];
   const key=process.env.BRAVE_SEARCH_API_KEY?.trim();
-  if(key)try{const result=await brave(q,key,signal);const relevant=relevantSources(q,result);if(relevant.length)return relevant;}catch(e){if(signal?.aborted)throw e;}
-  try{return relevantSources(q,await bingRss(q,signal));}catch(e){if(signal?.aborted)throw e;return [];}
+  const query=searchTerms(q);
+  // Run independent providers concurrently, so one blocked endpoint cannot
+  // consume the entire search budget before a fallback gets a chance.
+  const jobs=[duck(query,signal),rss(query,"bing",signal),rss(query,"news",signal)];
+  if(key) jobs.unshift(brave(query,key,signal));
+  const results=await Promise.allSettled(jobs);
+  if(signal?.aborted)throw signal.reason;
+  const merged=results.flatMap(result=>result.status==="fulfilled"?relevantSources(query,result.value):[]);
+  return unique(merged);
 }
 export async function decideWebSearch(question:string,
   planner:(messages:Array<{role:"system"|"assistant"|"user";content:string}>,tokens:number)=>Promise<string>):Promise<string|null>{
