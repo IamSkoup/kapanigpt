@@ -10,7 +10,7 @@ import { DEFAULT_PREFERENCES, type UserPreferences } from "@/lib/preferences-con
 import { type GeneratedFile } from "@/lib/response-files";
 
 type Attachment = { name: string; type: string; size: number; data?: string; text?: string };
-type WebSource = { title: string; url: string; snippet: string };
+type WebSource = { title: string; url: string; snippet: string; index?: number };
 type KapaniSession = { accessToken: string; expiresAt: number };
 type KapaniBank = { nickname: string; balance: number; plan: Plan; expiresAt: string | null };
 type ChatMessage = { reasoningSummary?: string; providerModel?: string; elapsedMs?: number; id: string; role: "user" | "assistant"; content: string; createdAt: number; attachments?: Attachment[]; generatedFiles?: GeneratedFile[]; sources?: WebSource[] };
@@ -459,7 +459,7 @@ export default function Home() {
     let providerModel = "", elapsedMs = 0;
     let sources: WebSource[] = [];
     try {
-      const response = await fetch("/api/chat", { method: "POST", headers: { "Content-Type": "application/json", ...await authorizationHeaders() }, body: JSON.stringify({ messages: prior, mode: chatMode, model: chatMode !== "chat" ? model : DEFAULT_MODEL, reasoning, webSearch: webSearchEnabled }), signal: controller.signal });
+      const response = await fetch("/api/chat", { method: "POST", headers: { "Content-Type": "application/json", ...await authorizationHeaders() }, body: JSON.stringify({ messages: prior, mode: chatMode, model: chatMode !== "chat" ? model : DEFAULT_MODEL, reasoning, webSearch: webSearchEnabled, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone }), signal: controller.signal });
       if (!response.ok) { const data = await response.json().catch(() => ({})) as { error?: string }; throw new Error(data.error || "Ошибка сервера " + response.status); }
       const initial = await response.json() as { error?: string; usage?: Usage; choices?: Array<{ message?: { content?: string; files?: GeneratedFile[]; sources?: WebSource[]; reasoningSummary?: string; providerModel?: string; elapsedMs?: number } }> };
       if (initial.error) throw new Error(initial.error);
@@ -603,7 +603,7 @@ export default function Home() {
           </div> : m.content && <div className={m.role === "user" ? "user-bubble" : "assistant-copy"}>{m.role === "user" ? m.content : renderText(m.content)}</div>}
           {m.role === "assistant" && !!m.reasoningSummary && <details className="reasoning-summary"><summary>Как я подошёл к ответу</summary><div>{renderText(m.reasoningSummary)}</div></details>}
           {m.role === "assistant" && !!m.elapsedMs && <div className="response-meta">Ответ за {(m.elapsedMs / 1000).toFixed(1)} с</div>}
-          {!!m.sources?.length && <div className="web-sources"><strong>Источники из интернета</strong><div>{m.sources.map((source, i) => <a key={i} href={source.url} target="_blank" rel="noopener noreferrer" title={source.snippet}><span>[{i + 1}]</span> {source.title}</a>)}</div></div>}
+          {!!m.sources?.length && <div className="web-sources"><strong>Источники из интернета</strong><div>{m.sources.map((source, i) => <a key={i} href={source.url} target="_blank" rel="noopener noreferrer" title={source.snippet}><span>[{source.index ?? i + 1}]</span> {source.title}</a>)}</div></div>}
           {!!m.generatedFiles?.length && m.generatedFiles.some(file => file.mime === "image/svg+xml") &&
             <div className="svg-previews">{m.generatedFiles.filter(file => file.mime === "image/svg+xml").map((file, i) =>
               <div key={i} className="svg-preview"><img loading="lazy" src={"data:image/svg+xml;charset=utf-8," + encodeURIComponent(file.content)}

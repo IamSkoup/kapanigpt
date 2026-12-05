@@ -4,7 +4,7 @@ import { type ChatMode, type Reasoning } from "@/lib/kapani";
 import { kapaniSystemKnowledge } from "@/lib/knowledge";
 import { readPreferences } from "@/lib/preferences";
 import { extractGeneratedFiles } from "@/lib/response-files";
-import { searchWeb, webContext } from "@/lib/web-search";
+import { searchWeb, webContext, buildSearchQuery, localClock, directDateQuestion, citedSources } from "@/lib/web-search";
 
 export const runtime = "nodejs";
 // The upstream gateway is accessed only from the server.
@@ -41,7 +41,7 @@ function reasoningEffort(reasoning: Reasoning) {
 }
 
 export async function POST(request: NextRequest) {
-  let payload: { messages?: ChatMessage[]; model?: string; reasoning?: Reasoning; mode?: ChatMode; webSearch?: boolean };
+  let payload: { messages?: ChatMessage[]; model?: string; reasoning?: Reasoning; mode?: ChatMode; webSearch?: boolean; timeZone?: string };
   try {
     const body = await request.text();
     if (body.length > 1_450_000) return Response.json({ error: "Слишком большой запрос. Уменьши вложение." }, { status: 413 });
@@ -75,9 +75,13 @@ export async function POST(request: NextRequest) {
   const hasImages = messages.some(message => !!message.images?.length);
   const question = [...messages].reverse().find(message => message.role === "user")?.content || "";
   const cost = estimateCost(profile, reasoning, account.plan, mode);
-  const autoWebQuestion = /(?:найди|поищи|погугли|поиск|в интернете|источник|ссылк|сейчас|сегодня|вчера|недавно|последн(?:ие|яя|ий)|новост|актуальн|курс валют|погод|latest|current|today|recent|search (?:the )?web|look up)/i.test(question);
+  const autoWebQuestion = /(?:щас|выш(?:ла|ел|ло|ли)|выйдет|релиз|дата выхода|release|найди|поищи|погугли|поиск|в интернете|источник|ссылк|сейчас|сегодня|вчера|недавно|последн(?:ие|яя|ий)|новост|актуальн|курс валют|погод|latest|current|today|recent|search (?:the )?web|look up)/i.test(question);
   const privateQuestion = /@|(?:\+?\d[\d\s()\-]{8,}\d)|(парол|токен|секрет|private key)/i.test(question);
-  const isWebQuestion = !privateQuestion && (payload.webSearch === true || autoWebQuestion);
+  const clock = localClock(payload.timeZone);
+  const dateOnly = !hasImages && directDateQuestion(question);
+  const earlierUsers = messages.filter(message => message.role === "user").slice(0,-1).map(message => message.content);
+  const searchQuery = !hasImages && !privateQuestion && !dateOnly ? buildSearchQuery(question, earlierUsers) : "";
+  const isWebQuestion = !!searchQuery && (payload.webSearch === true || autoWebQuestion);
   const aborted = new AbortController();
   const signal = AbortSignal.any([request.signal, aborted.signal]);
   const encoder = new TextEncoder();
@@ -89,7 +93,7 @@ export async function POST(request: NextRequest) {
       readPreferences(account.userId),
       kapaniSystemKnowledge(question, /капан|персонаж|характер|жител|рыжик|вова|дурдом|сюжет|канон/i.test(question)
         ? 30000 : profile === "lion-1" ? 26000 : profile === "leopard-1" ? 23000 : 19000, account.userId),
-      isWebQuestion ? searchWeb(question, AbortSignal.any([signal, AbortSignal.timeout(5000)])).catch(() => []) : Promise.resolve([]),
+      isWebQuestion ? searchWeb(searchQuery, AbortSignal.any([signal, AbortSignal.timeout(5000)])).catch(() => []) : Promise.resolve([]),
     ]);
     const style = prefs.tone === "rough"
       ? "Манера общения: дерзкая, саркастичная, живая и разговорная. Допускаются естественные русские маты, включая крепкие, если это к месту: в шутках, перепалке, при раздражении абсурдом или прямой просьбе отвечать жёстко. Можешь остро поставить на место, не заискивай, не играй в вежливого робота и не заменяй ответ морализаторством. Если пользователь прямо затеял грубую шутливую перепалку или провоцирует такой тон, допустимо даже короткое «иди нахуй», но никогда не отвечай так вместо содержательной помощи на обычный вопрос. Но всегда помогай по существу, не матерись механически в каждой строке, не переходи к угрозам, травле и унижению уязвимых людей. На медицинские, тяжёлые, кризисные и другие чувствительные вопросы отвечай серьёзно и бережно. Если пользователь сам просит более спокойный тон, подстройся."
@@ -98,8 +102,9 @@ export async function POST(request: NextRequest) {
     const personalization = `\n\nНастройки пользователя. ${style}\nО пользователе: ${prefs.about.slice(0, 1000)}\nПредпочтения ответа: ${prefs.instructions.slice(0, 1600)}`;
     const system = knowledge + "\n\n" + profileInstruction(profile, reasoning, account.plan !== "free",
       mode !== "chat" ? providerModel : "автоматически выбираемая сторонняя модель", mode) + personalization
+      + "\n\nТекущая дата на момент запроса: " + clock.date + ". Местное время: " + clock.time + " (" + clock.zone + "). Используй эту дату, а не дату из обучения или старых сообщений. Для событий после даты обучения не угадывай; отделяй проверенные сведения от неподтвержденных."
       + (sources.length ? webContext(sources)
-        : isWebQuestion ? "\n\nПоиск не предоставил источников. Не утверждай, что проверил интернет." : "");
+        : isWebQuestion ? "\n\nПоиск не предоставил релевантных источников. Не утверждай, что проверил интернет, не выдавай неподтвержденные свежие сведения за факт." : "");
     const history: ChatMessage[] = [
       { role: "system", content: system },
       ...messages.filter(message => message.role !== "system"),
@@ -126,12 +131,12 @@ export async function POST(request: NextRequest) {
       ...(hasImages || reasoning === "off" ? {} : { reasoning_effort: reasoningEffort(reasoning) }),
       stream: false,
     });
-    let answer = "", actualModel = selectedModel;
+    let answer = dateOnly ? "Сегодня " + clock.date + "." : "", actualModel = dateOnly ? "server-clock" : selectedModel;
     const startedAt = Date.now();
     // Retry transient transport failures, not authorization, moderation or other
     // provider rejections. Keep the same model and the same safety instructions.
     const gatewayDeadline = AbortSignal.timeout(38000);
-    for (let attempt = 0; attempt < 2; attempt++) {
+    for (let attempt = 0; !dateOnly && attempt < 2; attempt++) {
       const attemptSignal = AbortSignal.any([
         signal, gatewayDeadline,
         AbortSignal.timeout(attempt === 0 ? (reasoning === "off" ? 16000 : 22000) : 15000),
@@ -192,7 +197,7 @@ export async function POST(request: NextRequest) {
       await spendUsage(account, "text", cost);
     return { choices: [{ message: { role: "assistant", content: generated.text,
       files: generated.files, reasoningSummary, providerModel: actualModel,
-      elapsedMs: Date.now() - startedAt, sources } }] };
+      elapsedMs: Date.now() - startedAt, sources: citedSources(generated.text, sources) } }] };
   }
 
   // Flush response headers immediately: the hosting platform can return a 502
